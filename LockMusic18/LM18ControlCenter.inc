@@ -962,7 +962,7 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
     if ([self isVisible]) return;
     self.window = nil;
     self.rotContainer = nil;
-    self.builtOrientation = 0;
+    self.builtOrientation = (UIInterfaceOrientation)0;
     self.backdropImage = nil;
     self.controls = nil;
     self.statusBar = nil;
