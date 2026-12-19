@@ -7467,6 +7467,9 @@ static BOOL LM18IsNotificationSystemSoundID(UInt32 sid) {
 
 %end
 
+@interface SBSoundController : NSObject
+@end
+
 %hook SBSoundController
 
 - (BOOL)playSound:(id)sound completion:(id)completion {
@@ -7498,6 +7501,9 @@ static BOOL LM18IsNotificationSystemSoundID(UInt32 sid) {
 }
 
 %end
+
+@interface SBAlertItem : NSObject
+@end
 
 %hook SBAlertItem
 
