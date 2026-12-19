@@ -1,6 +1,6 @@
 Package: com.solidglass.ios18suite
 Name: iOS18Suite
-Version: 1.0.9
+Version: 1.0.10
 Architecture: iphoneos-arm
 Description: Complete iOS 18 experience for iOS 6 (iPhone 4S/5).
  Combines LockMusic18 (Lock Screen, Notification Center, Control Center,

@@ -7340,6 +7340,7 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
 %end
 
 @interface SBBulletinSoundController : NSObject
++ (id)sharedInstanceIfExists;
 - (BOOL)playSoundForBulletin:(id)bulletin;
 - (BOOL)_shouldHonorPlaySoundRequestForBulletin:(id)bulletin;
 - (BOOL)quietModeEnabled;
@@ -7352,6 +7353,7 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
 @interface LM18UISoundStub : NSObject
 - (int)soundType;
 - (unsigned long)systemSoundID;
+- (void)setSystemSoundID:(unsigned int)sid;
 @end
 
 @interface LM18TelephonyCallStub : NSObject
@@ -7421,8 +7423,10 @@ static BOOL LM18IsNotificationSystemSoundID(UInt32 sid) {
             int st = [(LM18UISoundStub *)sound soundType];
             UInt32 sid = (UInt32)[(LM18UISoundStub *)sound systemSoundID];
             if (st == 0 && LM18IsNotificationSystemSoundID(sid)) {
-                LM18PlayReboundAlertSound(NO);
-                return YES;
+                if (sid != 1007 && [sound respondsToSelector:@selector(setSystemSoundID:)]) {
+                    [(LM18UISoundStub *)sound setSystemSoundID:1007];
+                }
+                return %orig;
             }
         }
     }
@@ -7435,8 +7439,10 @@ static BOOL LM18IsNotificationSystemSoundID(UInt32 sid) {
             int st = [(LM18UISoundStub *)sound soundType];
             UInt32 sid = (UInt32)[(LM18UISoundStub *)sound systemSoundID];
             if (st == 0 && LM18IsNotificationSystemSoundID(sid)) {
-                LM18PlayReboundAlertSound(NO);
-                return YES;
+                if (sid != 1007 && [sound respondsToSelector:@selector(setSystemSoundID:)]) {
+                    [(LM18UISoundStub *)sound setSystemSoundID:1007];
+                }
+                return %orig;
             }
         }
     }
@@ -7729,6 +7735,24 @@ static BOOL LM18IsNotificationSystemSoundID(UInt32 sid) {
     }
     self.lastShownKey = bKey;
     self.lastShownTime = now;
+
+    // Trigger notification sound cleanly (since intercepting SBBulletinBannerController bypasses its stock sound call)
+    BOOL hasSound = ![bulletin respondsToSelector:@selector(sound)] || ([(LM18BulletinSoundHelper *)bulletin sound] != nil);
+    if (hasSound && !LM18IsInActivePhoneCall() && !LM18IsClockAlarmBulletin(bulletin)) {
+        Class scCls = NSClassFromString(@"SBBulletinSoundController");
+        id sc = (scCls && [scCls respondsToSelector:@selector(sharedInstanceIfExists)]) ? [(id)scCls sharedInstanceIfExists] : nil;
+        BOOL allowedBySystem = YES;
+        if (sc && [sc respondsToSelector:@selector(_shouldHonorPlaySoundRequestForBulletin:)]) {
+            allowedBySystem = [(SBBulletinSoundController *)sc _shouldHonorPlaySoundRequestForBulletin:bulletin];
+        }
+        if (allowedBySystem) {
+            if (LM18ShouldForceReboundSound()) {
+                LM18PlayReboundAlertSound(NO);
+            } else if (sc && [sc respondsToSelector:@selector(playSoundForBulletin:)]) {
+                [(SBBulletinSoundController *)sc playSoundForBulletin:bulletin];
+            }
+        }
+    }
 
     NSString *rawTitle = nil;
     NSString *rawSub = nil;
