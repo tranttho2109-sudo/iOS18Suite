@@ -2905,6 +2905,8 @@ static NSString *LM18LoadCustomClockFontName(void) {
 @property (nonatomic, strong) LM18PassThroughContainer *lockContainer;
 @property (nonatomic, strong) UITableView *notifTableView;
 @property (nonatomic, strong) UIWindow *notificationCenterWindow;
+@property (nonatomic, strong) UIView *notificationCenterRotContainer;
+@property (nonatomic, assign) UIInterfaceOrientation notificationCenterOrientation;
 @property (nonatomic, strong) UITableView *notificationCenterTable;
 @property (nonatomic, copy) NSArray *notificationCenterEntries;
 @property (nonatomic, strong) NSMutableDictionary *preparedNotificationCenterCells;
@@ -3044,13 +3046,35 @@ static BOOL LM18IsSpringBoardUnlocked(void) {
     return !away || ([away respondsToSelector:@selector(isLocked)] && ![away isLocked]);
 }
 
-static BOOL LM18CanShowNotificationCenter(void) {
-    if (!LM18IsSpringBoardUnlocked()) return NO;
+static UIInterfaceOrientation LM18CurrentOrientation(void) {
     SpringBoard *sb = (SpringBoard *)[UIApplication sharedApplication];
     UIInterfaceOrientation orientation = [sb respondsToSelector:@selector(activeInterfaceOrientation)]
         ? [sb activeInterfaceOrientation] : sb.statusBarOrientation;
     if (orientation == 0) orientation = sb.statusBarOrientation;
-    return orientation == UIInterfaceOrientationPortrait;
+    if (orientation == 0) orientation = UIInterfaceOrientationPortrait;
+    return orientation;
+}
+
+static BOOL LM18IsLandscapeOrientation(UIInterfaceOrientation orientation) {
+    return (orientation == UIInterfaceOrientationLandscapeLeft || orientation == UIInterfaceOrientationLandscapeRight);
+}
+
+static CGFloat LM18RotationAngleForOrientation(UIInterfaceOrientation orientation) {
+    if (orientation == UIInterfaceOrientationLandscapeRight) return (CGFloat)(M_PI * 0.5);
+    if (orientation == UIInterfaceOrientationLandscapeLeft)  return (CGFloat)(-M_PI * 0.5);
+    if (orientation == UIInterfaceOrientationPortraitUpsideDown) return (CGFloat)M_PI;
+    return 0.0f;
+}
+
+static CGSize LM18OrientedScreenSize(UIInterfaceOrientation orientation) {
+    CGSize s = [UIScreen mainScreen].bounds.size;
+    return LM18IsLandscapeOrientation(orientation) ? CGSizeMake(s.height, s.width) : s;
+}
+
+static BOOL LM18CanShowNotificationCenter(void) {
+    if (!LM18IsSpringBoardUnlocked()) return NO;
+    UIInterfaceOrientation orientation = LM18CurrentOrientation();
+    return (orientation == UIInterfaceOrientationPortrait || LM18IsLandscapeOrientation(orientation));
 }
 
 static UIImage *LM18LockWallpaperImage(void) {
@@ -3955,14 +3979,58 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
 }
 
 - (void)layoutNotificationCenter {
-    if (!self.notificationCenterWindow) return;
-    CGRect bounds = self.notificationCenterWindow.bounds;
+    if (!self.notificationCenterWindow || !self.notificationCenterRotContainer) return;
+
+    CGRect bounds = self.notificationCenterRotContainer.bounds;
     CGFloat width = bounds.size.width;
+    CGFloat height = bounds.size.height;
+    BOOL landscape = LM18IsLandscapeOrientation(self.notificationCenterOrientation);
     BOOL hasNotifications = self.notificationCenterEntries.count > 0;
-    CGFloat contentTop = CGRectGetMaxY(self.notificationCenterWidgets.frame) + 12.0f;
     LM18NowPlayingCardView *card = self.notificationCenterCard;
     BOOL hasCard = card && !card.hidden;
+
+    if (landscape) {
+        CGFloat leftW = 216.0f;
+        CGFloat rightX = leftW + 14.0f;
+        CGFloat rightW = MAX(180.0f, width - rightX - 12.0f);
+
+        self.notificationCenterClock.transform = CGAffineTransformIdentity;
+        self.notificationCenterClock.bounds = CGRectMake(0.0f, 0.0f, 300.0f, 132.0f);
+        self.notificationCenterClock.center = CGPointMake(leftW * 0.5f + 6.0f, hasCard ? 54.0f : 96.0f);
+        self.notificationCenterClock.transform = CGAffineTransformMakeScale(0.68f, 0.68f);
+
+        self.notificationCenterWidgets.transform = CGAffineTransformIdentity;
+        self.notificationCenterWidgets.bounds = CGRectMake(0.0f, 0.0f, 300.0f, 52.0f);
+        self.notificationCenterWidgets.center = CGPointMake(leftW * 0.5f + 6.0f, hasCard ? 122.0f : 170.0f);
+        self.notificationCenterWidgets.transform = CGAffineTransformMakeScale(0.70f, 0.70f);
+
+        if (hasCard) {
+            card.transform = CGAffineTransformIdentity;
+            card.bounds = CGRectMake(0.0f, 0.0f, 292.0f, 142.0f);
+            card.center = CGPointMake(leftW * 0.5f + 6.0f, 214.0f);
+            card.transform = CGAffineTransformMakeScale(0.72f, 0.72f);
+            [card updateBackdropImage:card.backdropImageView.image screenBounds:bounds];
+        }
+
+        CGFloat headerY = 26.0f;
+        self.notificationCenterTitle.frame = CGRectMake(rightX, headerY + 1.0f, rightW - 34.0f, 24.0f);
+        self.notificationCenterClearButton.frame = CGRectMake(rightX + rightW - 28.0f, headerY, 26.0f, 26.0f);
+        self.notificationCenterTable.frame = CGRectMake(rightX - 6.0f, headerY + 30.0f, rightW + 12.0f, MAX(0.0f, height - 38.0f - (headerY + 30.0f)));
+        self.notificationCenterEmptyLabel.frame = CGRectMake(rightX, floorf((height - 26.0f) * 0.5f) - 10.0f, rightW, 26.0f);
+        self.notificationCenterEmptyLabel.hidden = hasNotifications;
+        self.notificationCenterTitle.hidden = !hasNotifications;
+        self.notificationCenterClearButton.hidden = !hasNotifications;
+        return;
+    }
+
+    self.notificationCenterClock.transform = CGAffineTransformIdentity;
+    self.notificationCenterClock.frame = LM18ClockHeaderFrame(bounds);
+    self.notificationCenterWidgets.transform = CGAffineTransformIdentity;
+    self.notificationCenterWidgets.frame = LM18WidgetsFrame(bounds);
+
+    CGFloat contentTop = CGRectGetMaxY(self.notificationCenterWidgets.frame) + 12.0f;
     if (hasCard) {
+        card.transform = CGAffineTransformIdentity;
         card.frame = [self targetCardFrameForBounds:bounds hasNotifs:hasNotifications expanded:NO];
         [card updateBackdropImage:card.backdropImageView.image screenBounds:bounds];
     }
@@ -3970,7 +4038,7 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
     CGFloat headerY = listY - 27.0f;
     self.notificationCenterTitle.frame = CGRectMake(14.0f, headerY + 1.0f, width - 62.0f, 24.0f);
     self.notificationCenterClearButton.frame = CGRectMake(width - 40.0f, headerY, 26.0f, 26.0f);
-    self.notificationCenterTable.frame = CGRectMake(0.0f, listY, width, MAX(0.0f, bounds.size.height - 44.0f - listY));
+    self.notificationCenterTable.frame = CGRectMake(0.0f, listY, width, MAX(0.0f, height - 44.0f - listY));
     self.notificationCenterEmptyLabel.frame = CGRectMake(14.0f, contentTop, width - 28.0f, 26.0f);
     self.notificationCenterEmptyLabel.hidden = hasNotifications;
     self.notificationCenterTitle.hidden = !hasNotifications;
@@ -3997,22 +4065,34 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(prepareNotificationCenterCells:) object:nil];
     self.notificationCenterEntries = [gLM18UnreadNotifs copy];
 
-    CGRect bounds = [UIScreen mainScreen].bounds;
+    UIInterfaceOrientation ori = LM18CurrentOrientation();
+    CGRect screenBounds = [UIScreen mainScreen].bounds;
+    CGSize oriented = LM18OrientedScreenSize(ori);
+    CGRect bounds = CGRectMake(0.0f, 0.0f, oriented.width, oriented.height);
     CGFloat width = bounds.size.width;
     CGFloat height = bounds.size.height;
     BOOL vietnamese = LM18IsVietnamese();
 
-    UIWindow *window = [[LM18NotificationCenterWindow alloc] initWithFrame:bounds];
+    UIWindow *window = [[LM18NotificationCenterWindow alloc] initWithFrame:screenBounds];
     // Switcher6 places its home bar and switcher at levels 1050 and 1060.
     window.windowLevel = UIWindowLevelStatusBar + 70.0f;
     window.opaque = NO;
     window.backgroundColor = [UIColor clearColor];
     window.clipsToBounds = YES;
-    UIView *panel = [[UIView alloc] initWithFrame:window.bounds];
+
+    UIView *rotContainer = [[UIView alloc] initWithFrame:bounds];
+    rotContainer.bounds = bounds;
+    rotContainer.center = CGPointMake(screenBounds.size.width * 0.5f, screenBounds.size.height * 0.5f);
+    rotContainer.transform = CGAffineTransformMakeRotation(LM18RotationAngleForOrientation(ori));
+    rotContainer.backgroundColor = [UIColor clearColor];
+    rotContainer.clipsToBounds = YES;
+    [window addSubview:rotContainer];
+
+    UIView *panel = [[UIView alloc] initWithFrame:bounds];
     panel.opaque = YES;
     panel.backgroundColor = [UIColor colorWithRed:0.08f green:0.09f blue:0.13f alpha:1.0f];
     panel.userInteractionEnabled = NO;
-    [window addSubview:panel];
+    [rotContainer addSubview:panel];
 
     UIImage *image = LM18LockWallpaperImage();
     UIImageView *wallpaper = [[UIImageView alloc] initWithFrame:panel.bounds];
@@ -4020,6 +4100,13 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
     wallpaper.contentMode = UIViewContentModeScaleAspectFill;
     wallpaper.clipsToBounds = YES;
     [panel addSubview:wallpaper];
+
+    if (LM18IsLandscapeOrientation(ori)) {
+        UIView *shade = [[UIView alloc] initWithFrame:panel.bounds];
+        shade.backgroundColor = [UIColor colorWithWhite:0.0f alpha:0.34f];
+        shade.userInteractionEnabled = NO;
+        [panel addSubview:shade];
+    }
 
     LM18ClockHeaderView *clock = [[LM18ClockHeaderView alloc] initWithFrame:LM18ClockHeaderFrame(panel.bounds)];
     clock.padlockView.hidden = YES;
@@ -4054,8 +4141,9 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
     empty.text = vietnamese ? @"Kh\u00f4ng c\u00f3 th\u00f4ng b\u00e1o" : @"No Notifications";
     [panel addSubview:empty];
 
+    CGFloat closeH = LM18IsLandscapeOrientation(ori) ? 38.0f : 44.0f;
     UIButton *close = [UIButton buttonWithType:UIButtonTypeCustom];
-    close.frame = CGRectMake(0.0f, height - 44.0f, width, 44.0f);
+    close.frame = CGRectMake(0.0f, height - closeH, width, closeH);
     close.accessibilityLabel = vietnamese ? @"\u0110\u00f3ng" : @"Close";
     [close addTarget:self action:@selector(onNotificationCenterClose) forControlEvents:UIControlEventTouchUpInside];
     CGRect barFrame = CGRectOffset(LM18HomeBarFrame(panel.bounds), 0.0f, -CGRectGetMinY(close.frame));
@@ -4075,6 +4163,8 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
     if (statusBar) [panel addSubview:statusBar];
 
     self.notificationCenterWindow = window;
+    self.notificationCenterRotContainer = rotContainer;
+    self.notificationCenterOrientation = ori;
     self.notificationCenterTable = table;
     self.notificationCenterWallpaper = image;
     self.notificationCenterClock = clock;
@@ -4094,7 +4184,7 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
 }
 
 - (void)setNotificationCenterOffset:(CGFloat)offset {
-    CGFloat height = self.notificationCenterWindow.bounds.size.height;
+    CGFloat height = self.notificationCenterRotContainer ? self.notificationCenterRotContainer.bounds.size.height : self.notificationCenterWindow.bounds.size.height;
     UIView *panel = self.notificationCenterTable.superview;
     panel.transform = CGAffineTransformMakeTranslation(0.0f, MAX(-height, MIN(0.0f, offset)));
 }
@@ -4103,7 +4193,7 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
     if (!self.notificationCenterWindow && distance > 0.0f) [self beginNotificationCenterReveal];
     if (!self.notificationCenterOpening || self.notificationCenterClosing) return;
 
-    CGFloat height = self.notificationCenterWindow.bounds.size.height;
+    CGFloat height = self.notificationCenterRotContainer ? self.notificationCenterRotContainer.bounds.size.height : self.notificationCenterWindow.bounds.size.height;
     [self setNotificationCenterOffset:distance - height];
 }
 
@@ -4140,7 +4230,8 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
         complete(YES);
         return;
     }
-    NSTimeInterval duration = LM18NotificationCenterSettleDuration(distance, window.bounds.size.height);
+    CGFloat settleH = self.notificationCenterRotContainer ? self.notificationCenterRotContainer.bounds.size.height : window.bounds.size.height;
+    NSTimeInterval duration = LM18NotificationCenterSettleDuration(distance, settleH);
     LM18SmoothAnimate(duration, ^{
         panel.transform = CGAffineTransformIdentity;
     }, complete);
@@ -4148,7 +4239,9 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
 
 - (void)finishNotificationCenterRevealAtDistance:(CGFloat)distance velocity:(CGFloat)velocity {
     if (self.notificationCenterWindow && !self.notificationCenterOpening) return;
-    CGFloat height = [UIScreen mainScreen].bounds.size.height;
+    CGFloat height = self.notificationCenterRotContainer
+        ? self.notificationCenterRotContainer.bounds.size.height
+        : LM18OrientedScreenSize(LM18CurrentOrientation()).height;
     BOOL shouldOpen = LM18ShouldFinishNotificationCenterSwipe(distance, velocity, height)
         && LM18CanShowNotificationCenter();
     if (!shouldOpen && !self.notificationCenterOpening) {
@@ -4179,7 +4272,7 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
     [self.notificationCenterCard.waveformView setAnimating:NO];
     [self.notificationCenterCard hideVolumeBarAnimated:NO];
 
-    CGFloat height = window.bounds.size.height;
+    CGFloat height = self.notificationCenterRotContainer ? self.notificationCenterRotContainer.bounds.size.height : window.bounds.size.height;
     if (animated && height + panel.transform.ty > 0.5f) {
         NSTimeInterval duration = LM18NotificationCenterSettleDuration(height + panel.transform.ty, height);
         LM18SmoothAnimate(duration, ^{
@@ -4193,6 +4286,7 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
     window.hidden = YES;
     __atomic_store_n(&gLM18NotificationCenterVisible, NO, __ATOMIC_RELAXED);
     self.notificationCenterWindow = nil;
+    self.notificationCenterRotContainer = nil;
     self.notificationCenterTable = nil;
     self.notificationCenterEntries = nil;
     self.notificationCenterNeedsReload = NO;
@@ -4221,9 +4315,10 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
 
 - (void)onNotificationCenterDismissPan:(UIPanGestureRecognizer *)pan {
     UIWindow *window = self.notificationCenterWindow;
-    if (!window || self.notificationCenterOpening || self.notificationCenterClosing) return;
+    UIView *coordView = self.notificationCenterRotContainer ? self.notificationCenterRotContainer : window;
+    if (!window || !coordView || self.notificationCenterOpening || self.notificationCenterClosing) return;
 
-    CGFloat offset = [pan translationInView:window].y;
+    CGFloat offset = [pan translationInView:coordView].y;
     switch (pan.state) {
         case UIGestureRecognizerStateBegan:
             [self.notificationCenterCard.waveformView setAnimating:NO];
@@ -4234,8 +4329,8 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
             break;
         case UIGestureRecognizerStateEnded: {
             [self setNotificationCenterOffset:offset];
-            CGFloat velocity = -[pan velocityInView:window].y;
-            if (LM18ShouldFinishNotificationCenterSwipe(-offset, velocity, window.bounds.size.height)) {
+            CGFloat velocity = -[pan velocityInView:coordView].y;
+            if (LM18ShouldFinishNotificationCenterSwipe(-offset, velocity, coordView.bounds.size.height)) {
                 [self closeNotificationCenterAnimated:YES];
             } else {
                 [self settleNotificationCenterOpen];
@@ -4716,7 +4811,8 @@ static UIImage *LM18ClearXIconImage(void) {
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     if (gestureRecognizer == self.notificationCenterDismissPan) {
-        CGPoint velocity = [self.notificationCenterDismissPan velocityInView:self.notificationCenterWindow];
+        UIView *coordView = self.notificationCenterRotContainer ? self.notificationCenterRotContainer : self.notificationCenterWindow;
+        CGPoint velocity = [self.notificationCenterDismissPan velocityInView:coordView];
         return velocity.y < 0.0f && -velocity.y >= fabsf(velocity.x);
     }
     if (gestureRecognizer != self.unlockPan) return YES;
@@ -5071,7 +5167,7 @@ static UIImage *LM18NowPlayingArtwork(MPMediaItem *item, NSData *data) {
                                       duration:(double)duration {
     LM18NowPlayingCardView *card = self.notificationCenterCard;
     if (!card) {
-        CGRect bounds = self.notificationCenterWindow.bounds;
+        CGRect bounds = self.notificationCenterRotContainer ? self.notificationCenterRotContainer.bounds : self.notificationCenterWindow.bounds;
         CGRect frame = [self targetCardFrameForBounds:bounds hasNotifs:(self.notificationCenterEntries.count > 0) expanded:NO];
         card = [[LM18NowPlayingCardView alloc] initWithFrame:frame];
         card.delegate = self;
@@ -6917,7 +7013,7 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
     gLM18NotificationSwipeRoute = LM18NotificationSwipeStock;
     LM18LockController *controller = [LM18LockController sharedController];
 
-    CGFloat width = [UIScreen mainScreen].bounds.size.width;
+    CGFloat width = LM18OrientedScreenSize(LM18CurrentOrientation()).width;
     if (location.x < 0.0f || !LM18CanShowNotificationCenter()) {
         [controller closeNotificationCenterAnimated:NO];
         [controller.controlCenter closeAnimated:NO];
@@ -7008,11 +7104,10 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
 }
 
 - (void)activeInterfaceOrientationWillChangeToOrientation:(int)orientation {
-    if (orientation != UIInterfaceOrientationPortrait) {
-        LM18LockController *controller = [LM18LockController sharedController];
-        [controller closeNotificationCenterAnimated:NO];
-        [controller.controlCenter closeAnimated:NO];
-    }
+    LM18LockController *controller = [LM18LockController sharedController];
+    [controller closeNotificationCenterAnimated:NO];
+    [controller.controlCenter closeAnimated:NO];
+    [controller.controlCenter discardPreparedInterface];
     %orig;
 }
 
