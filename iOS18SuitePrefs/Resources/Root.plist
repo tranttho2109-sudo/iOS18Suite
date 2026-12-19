@@ -118,14 +118,26 @@
 			<key>label</key>
 			<string>Âm thanh iOS 18</string>
 			<key>footerText</key>
-			<string>Bộ âm thanh iOS18Sounds (âm sạc + thông báo Rebound) đã được cài sẵn vào /Library/Themes/iOS18Sounds.theme. Mở WinterBoard và bật iOS18Sounds lên đầu danh sách để sử dụng.</string>
+			<string>Bật công tắc để ép mọi thông báo của tất cả ứng dụng (Facebook, Messenger, Zalo, Discord...) đều phát tiếng Rebound iOS 18 — tự giữ nguyên chuông gọi &amp; báo thức, tự im lặng khi gạt nút hoặc bật Không làm phiền (áp dụng ngay không cần Respring). Âm cắm sạc dùng qua WinterBoard → iOS18Sounds.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.solidglass.ios18suite</string>
+			<key>key</key>
+			<string>forceReboundSound</string>
+			<key>label</key>
+			<string>Ép âm Rebound cho mọi ứng dụng</string>
 		</dict>
 
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>iOS18Suite v1.0.4 — Gói tổng hợp giao diện iOS 18 cho iOS 6 (iPhone 4S/5).</string>
+			<string>iOS18Suite v1.0.5 — Gói tổng hợp giao diện iOS 18 cho iOS 6 (iPhone 4S/5).</string>
 		</dict>
 		<dict>
 			<key>cell</key>

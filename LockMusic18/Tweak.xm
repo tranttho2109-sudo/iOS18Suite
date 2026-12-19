@@ -3475,6 +3475,44 @@ static void LM18DarwinPrefsChangedCallback(CFNotificationCenterRef center, void 
 static int gLM18AppTopEdgeSide = 0;
 static CFTimeInterval gLM18AppTopEdgeTime = 0.0;
 
+static BOOL gLM18ForceReboundSound = YES;
+static BOOL gLM18SuiteSoundPrefLoaded = NO;
+
+static void LM18ReloadSuiteSoundPreference(void) {
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.solidglass.ios18suite.plist"];
+    id v = d ? [d objectForKey:@"forceReboundSound"] : nil;
+    gLM18ForceReboundSound = v ? [v boolValue] : YES;
+    gLM18SuiteSoundPrefLoaded = YES;
+}
+
+static BOOL LM18ShouldForceReboundSound(void) {
+    if (!gLM18SuiteSoundPrefLoaded) LM18ReloadSuiteSoundPreference();
+    return gLM18ForceReboundSound;
+}
+
+static SystemSoundID LM18ReboundSystemSoundID(void) {
+    static SystemSoundID sReboundSID = 0;
+    static BOOL sReboundLoaded = NO;
+    if (!sReboundLoaded) {
+        sReboundLoaded = YES;
+        NSString *path = @"/Library/Themes/iOS18Sounds.theme/UISounds/sms-received1.caf";
+        if ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
+            NSURL *url = [NSURL fileURLWithPath:path];
+            SystemSoundID sid = 0;
+            if (AudioServicesCreateSystemSoundID((__bridge CFURLRef)url, &sid) == kAudioServicesNoError && sid != 0) {
+                sReboundSID = sid;
+            }
+        }
+    }
+    return (sReboundSID != 0) ? sReboundSID : (SystemSoundID)1007;
+}
+
+static void LM18SuitePrefsChangedCallback(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        LM18ReloadSuiteSoundPreference();
+    });
+}
+
 static void LM18TopEdgeSwipeCallback(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
     if (!name) return;
     if (CFStringCompare(name, CFSTR("com.lockmusic18.topRightSwipe"), 0) == kCFCompareEqualTo) {
@@ -3565,6 +3603,13 @@ static void P18AttachAndActivateOverlayIfNeeded(UIView *lv);
                                     NULL,
                                     LM18TopEdgeSwipeCallback,
                                     CFSTR("com.lockmusic18.topLeftSwipe"),
+                                    NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
+    LM18ReloadSuiteSoundPreference();
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    NULL,
+                                    LM18SuitePrefsChangedCallback,
+                                    CFSTR("com.solidglass.ios18suite/prefsChanged"),
                                     NULL,
                                     CFNotificationSuspensionBehaviorDeliverImmediately);
 
@@ -7273,6 +7318,64 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
             [[LM18LockController sharedController] handleNotificationsDataChanged:NO];
         });
     }
+}
+
+%end
+
+@interface SBBulletinSoundController : NSObject
+- (BOOL)playSoundForBulletin:(id)bulletin;
+- (BOOL)quietModeEnabled;
+@end
+
+@interface LM18BulletinSoundHelper : NSObject
+- (id)sound;
+@end
+
+@interface LM18TelephonyCallStub : NSObject
++ (id)sharedTelephonyManager;
+- (BOOL)inCall;
+@end
+
+%hook SBBulletinSoundController
+
+- (BOOL)playSoundForBulletin:(id)bulletin {
+    if (!LM18ShouldForceReboundSound() || !bulletin) return %orig;
+    if (LM18IsClockAlarmBulletin(bulletin)) return %orig;
+
+    NSString *sec = LM18BulletinSectionID(bulletin);
+    if (sec.length > 0 &&
+        ([sec isEqualToString:@"com.apple.mobilephone"] ||
+         [sec isEqualToString:@"com.apple.facetime"] ||
+         [sec isEqualToString:@"com.apple.mobiletimer"] ||
+         [sec isEqualToString:@"com.apple.InCallService"])) {
+        return %orig;
+    }
+
+    if ([bulletin respondsToSelector:@selector(sound)]) {
+        if (![(LM18BulletinSoundHelper *)bulletin sound]) return %orig;
+    }
+
+    if ([self respondsToSelector:@selector(quietModeEnabled)] && [self quietModeEnabled]) {
+        return %orig;
+    }
+
+    Class telCls = NSClassFromString(@"SBTelephonyManager");
+    if (telCls && [telCls respondsToSelector:@selector(sharedTelephonyManager)]) {
+        id tel = [(id)telCls sharedTelephonyManager];
+        if (tel && [tel respondsToSelector:@selector(inCall)] && [(LM18TelephonyCallStub *)tel inCall]) {
+            return %orig;
+        }
+    }
+
+    static CFTimeInterval sLastReboundTime = 0.0;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - sLastReboundTime < 0.35) {
+        return YES;
+    }
+    sLastReboundTime = now;
+
+    AudioServicesPlayAlertSound(LM18ReboundSystemSoundID());
+    return YES;
 }
 
 %end

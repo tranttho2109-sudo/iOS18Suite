@@ -52,6 +52,11 @@ static NSString *const kIOS18SuitePrefsPath = @"/var/mobile/Library/Preferences/
             [dict removeObjectForKey:key];
         }
         [dict writeToFile:kIOS18SuitePrefsPath atomically:YES];
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFSTR("com.solidglass.ios18suite/prefsChanged"),
+                                             NULL,
+                                             NULL,
+                                             true);
     }
     [super setPreferenceValue:value specifier:specifier];
 }
