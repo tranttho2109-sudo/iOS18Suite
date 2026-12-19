@@ -1,0 +1,17 @@
+#!/bin/sh
+if [ -f "/Library/Themes/iOS18Sounds.theme/UISounds/sms-received1.caf" ]; then
+    if [ ! -f "/System/Library/Audio/UISounds/sms-received1.caf.ios6bak" ] && [ -f "/System/Library/Audio/UISounds/sms-received1.caf" ]; then
+        cp -p "/System/Library/Audio/UISounds/sms-received1.caf" "/System/Library/Audio/UISounds/sms-received1.caf.ios6bak"
+    fi
+    cp "/Library/Themes/iOS18Sounds.theme/UISounds/sms-received1.caf" "/System/Library/Audio/UISounds/sms-received1.caf"
+    chmod 0644 "/System/Library/Audio/UISounds/sms-received1.caf"
+fi
+if [ -f "/Library/Themes/iOS18Sounds.theme/UISounds/beep-beep.caf" ]; then
+    if [ ! -f "/System/Library/Audio/UISounds/beep-beep.caf.ios6bak" ] && [ -f "/System/Library/Audio/UISounds/beep-beep.caf" ]; then
+        cp -p "/System/Library/Audio/UISounds/beep-beep.caf" "/System/Library/Audio/UISounds/beep-beep.caf.ios6bak"
+    fi
+    cp "/Library/Themes/iOS18Sounds.theme/UISounds/beep-beep.caf" "/System/Library/Audio/UISounds/beep-beep.caf"
+    chmod 0644 "/System/Library/Audio/UISounds/beep-beep.caf"
+fi
+killall -9 mediaserverd 2>/dev/null || true
+exit 0

@@ -123,6 +123,7 @@ jobs:
           DIR="."
           [ -d "iOS18Suite" ] && [ -f "iOS18Suite/Makefile" ] && DIR="iOS18Suite"
           cd "$DIR"
+          if [ -d "layout/DEBIAN" ]; then chmod 0755 layout/DEBIAN/*; fi
           make clean
           make package FINALPACKAGE=1 TARGET=iphone:clang:10.3:6.0 THEOS_PACKAGE_COMPRESS=gzip
           echo "=== Verifying .deb archive members ==="

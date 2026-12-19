@@ -3506,10 +3506,7 @@ static BOOL LM18ShouldUseFloatingBanner(void) {
 - (void)dismissAnimated:(BOOL)animated;
 @end
 
-static NSData *gLM18ReboundAudioData = nil;
-static AVAudioPlayer *gLM18ReboundPlayer = nil;
 static CFTimeInterval gLM18LastReboundPlayTime = 0.0;
-static NSUInteger gLM18ReboundPlayGen = 0;
 
 static void LM18PlayReboundAlertSound(BOOL bypassRateLimit) {
     CFTimeInterval now = CACurrentMediaTime();
@@ -3518,70 +3515,9 @@ static void LM18PlayReboundAlertSound(BOOL bypassRateLimit) {
     }
     gLM18LastReboundPlayTime = now;
 
-    // Respect hardware Mute/Ringer switch via SBMediaController (vibrate only when muted)
-    if (!bypassRateLimit) {
-        Class mcCls = NSClassFromString(@"SBMediaController");
-        if (mcCls && [mcCls respondsToSelector:@selector(sharedInstance)]) {
-            SBMediaController *mc = [mcCls sharedInstance];
-            if (mc && [mc respondsToSelector:@selector(isRingerMuted)] && [mc isRingerMuted]) {
-                AudioServicesPlaySystemSound(kSystemSoundID_Vibrate);
-                return;
-            }
-        }
-    }
-
-    if (!gLM18ReboundAudioData) {
-        NSArray *candidates = [NSArray arrayWithObjects:
-            @"/Library/Application Support/LockMusic18/rebound.wav",
-            @"/Library/Themes/iOS18Sounds.theme/UISounds/sms-received1.caf",
-            nil];
-        for (NSString *path in candidates) {
-            NSData *data = [NSData dataWithContentsOfFile:path];
-            if (data.length > 128) {
-                gLM18ReboundAudioData = data;
-                break;
-            }
-        }
-    }
-
-    if (gLM18ReboundAudioData.length > 128) {
-        @try {
-            AVAudioSession *sess = [AVAudioSession sharedInstance];
-            [sess setCategory:AVAudioSessionCategoryPlayback
-                  withOptions:AVAudioSessionCategoryOptionMixWithOthers
-                        error:nil];
-            [sess setActive:YES error:nil];
-
-            if (!gLM18ReboundPlayer) {
-                gLM18ReboundPlayer = [[AVAudioPlayer alloc] initWithData:gLM18ReboundAudioData error:nil];
-                gLM18ReboundPlayer.volume = 1.0f;
-                [gLM18ReboundPlayer prepareToPlay];
-            }
-            if (gLM18ReboundPlayer) {
-                [gLM18ReboundPlayer stop];
-                gLM18ReboundPlayer.currentTime = 0.0;
-                gLM18ReboundPlayer.volume = 1.0f;
-                if ([gLM18ReboundPlayer play]) {
-                    if (!bypassRateLimit) {
-                        AudioServicesPlaySystemSound(kSystemSoundID_Vibrate);
-                    }
-                    gLM18ReboundPlayGen += 1;
-                    NSUInteger gen = gLM18ReboundPlayGen;
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2400 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-                        if (gLM18ReboundPlayGen == gen && (!gLM18ReboundPlayer || !gLM18ReboundPlayer.playing)) {
-                            @try {
-                                [[AVAudioSession sharedInstance] setActive:NO error:nil];
-                            } @catch (NSException *e) {
-                            }
-                        }
-                    });
-                    return;
-                }
-            }
-        } @catch (NSException *e) {
-        }
-    }
-
+    // Play native iOS 6 alert sound 1007 (/System/Library/Audio/UISounds/sms-received1.caf),
+    // which iOS18Suite's postinst replaces with iOS 18 Rebound (and restores on uninstall).
+    // Automatically respects hardware Mute switch, Ringer volume, Vibration, Lock Screen & Music mixing!
     AudioServicesPlayAlertSound((SystemSoundID)1007);
 }
 
@@ -3688,19 +3624,6 @@ static void P18AttachAndActivateOverlayIfNeeded(UIView *lv);
                                     NULL,
                                     LM18TopEdgeSwipeCallback,
                                     CFSTR("com.lockmusic18.topLeftSwipe"),
-                                    NULL,
-                                    CFNotificationSuspensionBehaviorDeliverImmediately);
-    LM18ReloadSuiteSoundPreference();
-    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
-                                    NULL,
-                                    LM18SuitePrefsChangedCallback,
-                                    CFSTR("com.solidglass.ios18suite/prefsChanged"),
-                                    NULL,
-                                    CFNotificationSuspensionBehaviorDeliverImmediately);
-    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
-                                    NULL,
-                                    LM18TestReboundCallback,
-                                    CFSTR("com.solidglass.ios18suite/testRebound"),
                                     NULL,
                                     CFNotificationSuspensionBehaviorDeliverImmediately);
 
@@ -7585,6 +7508,8 @@ static BOOL LM18IsNotificationSystemSoundID(UInt32 sid) {
 @property (nonatomic, strong) NSTimer *dismissTimer;
 @property (nonatomic, strong) id currentBulletin;
 @property (nonatomic, copy) NSString *currentSectionID;
+@property (nonatomic, copy) NSString *lastShownKey;
+@property (nonatomic, assign) CFTimeInterval lastShownTime;
 @property (nonatomic, assign) UIInterfaceOrientation activeOrientation;
 @property (nonatomic, assign) BOOL bannerVisible;
 @property (nonatomic, assign) BOOL dragging;
@@ -7797,6 +7722,14 @@ static BOOL LM18IsNotificationSystemSoundID(UInt32 sid) {
     NSString *secID = LM18BulletinSectionID(bulletin);
     if (secID.length == 0) return;
 
+    NSString *bKey = LM18BulletinKey(bulletin);
+    CFTimeInterval now = CACurrentMediaTime();
+    if (bKey.length > 0 && self.lastShownKey && [self.lastShownKey isEqualToString:bKey] && (now - self.lastShownTime) < 2.5) {
+        return;
+    }
+    self.lastShownKey = bKey;
+    self.lastShownTime = now;
+
     NSString *rawTitle = nil;
     NSString *rawSub = nil;
     NSString *rawMsg = nil;
@@ -7842,17 +7775,21 @@ static BOOL LM18IsNotificationSystemSoundID(UInt32 sid) {
         self.bannerWrap.alpha = 0.0f;
         self.bannerWindow.hidden = NO;
         self.bannerVisible = YES;
-        [CATransaction begin];
-        [CATransaction setAnimationTimingFunction:
-            [CAMediaTimingFunction functionWithControlPoints:0.22f :1.00f :0.36f :1.00f]];
-        [UIView animateWithDuration:0.38
-                              delay:0.0
-                            options:(UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState)
-                         animations:^{
-            self.bannerWrap.transform = CGAffineTransformIdentity;
-            self.bannerWrap.alpha = 1.0f;
-        } completion:nil];
-        [CATransaction commit];
+        NSUInteger token = self.bannerToken;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.bannerToken != token || !self.bannerVisible) return;
+            [CATransaction begin];
+            [CATransaction setAnimationTimingFunction:
+                [CAMediaTimingFunction functionWithControlPoints:0.22f :1.00f :0.36f :1.00f]];
+            [UIView animateWithDuration:0.38
+                                  delay:0.0
+                                options:(UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState)
+                             animations:^{
+                self.bannerWrap.transform = CGAffineTransformIdentity;
+                self.bannerWrap.alpha = 1.0f;
+            } completion:nil];
+            [CATransaction commit];
+        });
     }
 
     [self scheduleDismissAfter:4.5];
@@ -7880,17 +7817,21 @@ static BOOL LM18IsNotificationSystemSoundID(UInt32 sid) {
     self.bannerWrap.alpha = 0.0f;
     self.bannerWindow.hidden = NO;
     self.bannerVisible = YES;
-    [CATransaction begin];
-    [CATransaction setAnimationTimingFunction:
-        [CAMediaTimingFunction functionWithControlPoints:0.22f :1.00f :0.36f :1.00f]];
-    [UIView animateWithDuration:0.38
-                          delay:0.0
-                        options:(UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState)
-                     animations:^{
-        self.bannerWrap.transform = CGAffineTransformIdentity;
-        self.bannerWrap.alpha = 1.0f;
-    } completion:nil];
-    [CATransaction commit];
+    NSUInteger token = self.bannerToken;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.bannerToken != token || !self.bannerVisible) return;
+        [CATransaction begin];
+        [CATransaction setAnimationTimingFunction:
+            [CAMediaTimingFunction functionWithControlPoints:0.22f :1.00f :0.36f :1.00f]];
+        [UIView animateWithDuration:0.38
+                              delay:0.0
+                            options:(UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState)
+                         animations:^{
+            self.bannerWrap.transform = CGAffineTransformIdentity;
+            self.bannerWrap.alpha = 1.0f;
+        } completion:nil];
+        [CATransaction commit];
+    });
     [self scheduleDismissAfter:4.0];
 }
 
@@ -7980,7 +7921,32 @@ static BOOL LM18IsNotificationSystemSoundID(UInt32 sid) {
 
 @end
 
+static NSString *LM18FrontMostBundleID(void) {
+    UIApplication *app = [UIApplication sharedApplication];
+    if ([app respondsToSelector:@selector(_accessibilityFrontMostApplication)]) {
+        id front = [app _accessibilityFrontMostApplication];
+        if (front && [front respondsToSelector:@selector(displayIdentifier)]) {
+            return [(SBApplication *)front displayIdentifier];
+        }
+    }
+    return nil;
+}
+
 %hook SBBulletinBannerController
+
+- (void)observer:(id)observer addBulletin:(id)bulletin forFeed:(unsigned)feed {
+    if (__atomic_load_n(&gLM18NotificationCenterVisible, __ATOMIC_RELAXED)) return;
+    if ([[[LM18LockController sharedController] controlCenter] isVisible]) return;
+    if (LM18ShouldUseFloatingBanner() && bulletin && !LM18IsClockAlarmBulletin(bulletin) && LM18IsSpringBoardUnlocked()) {
+        if (LM18IsRealUserBulletin(bulletin)) {
+            LM18RunOnMainSyncOrAsync(^{
+                [[LM18FloatingBannerController sharedBanner] showBulletin:bulletin];
+            });
+            return;
+        }
+    }
+    %orig;
+}
 
 - (void)_queueBulletin:(id)bulletin {
     if (__atomic_load_n(&gLM18NotificationCenterVisible, __ATOMIC_RELAXED)) return;
@@ -8017,6 +7983,13 @@ static BOOL LM18IsNotificationSystemSoundID(UInt32 sid) {
             }
             BOOL inserted = LM18UpsertUnreadBulletin(bulletin, YES);
             [[LM18LockController sharedController] handleNotificationsDataChanged:inserted];
+            if (inserted && LM18ShouldUseFloatingBanner() && LM18IsSpringBoardUnlocked() && !LM18IsClockAlarmBulletin(bulletin)) {
+                NSString *secID = LM18BulletinSectionID(bulletin);
+                NSString *frontID = LM18FrontMostBundleID();
+                if (!(frontID.length > 0 && secID.length > 0 && [frontID isEqualToString:secID])) {
+                    [[LM18FloatingBannerController sharedBanner] showBulletin:bulletin];
+                }
+            }
         });
     }
 }
@@ -9317,6 +9290,19 @@ static BOOL IOS18SuiteModuleEnabled(NSString *key) {
     NSString *bundleID = [[NSBundle mainBundle] bundleIdentifier];
     if ([bundleID isEqualToString:@"com.apple.springboard"]) {
         %init(LM18SpringBoardHooks);
+        LM18ReloadSuiteSoundPreference();
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                        NULL,
+                                        LM18SuitePrefsChangedCallback,
+                                        CFSTR("com.solidglass.ios18suite/prefsChanged"),
+                                        NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                        NULL,
+                                        LM18TestReboundCallback,
+                                        CFSTR("com.solidglass.ios18suite/testRebound"),
+                                        NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
     } else if ([bundleID isEqualToString:@"com.apple.mobiletimer"]) {
         LM18InstallClockAlarmShortcut();
     }

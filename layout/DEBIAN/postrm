@@ -1,0 +1,13 @@
+#!/bin/sh
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    if [ -f "/System/Library/Audio/UISounds/sms-received1.caf.ios6bak" ]; then
+        mv -f "/System/Library/Audio/UISounds/sms-received1.caf.ios6bak" "/System/Library/Audio/UISounds/sms-received1.caf"
+        chmod 0644 "/System/Library/Audio/UISounds/sms-received1.caf"
+    fi
+    if [ -f "/System/Library/Audio/UISounds/beep-beep.caf.ios6bak" ]; then
+        mv -f "/System/Library/Audio/UISounds/beep-beep.caf.ios6bak" "/System/Library/Audio/UISounds/beep-beep.caf"
+        chmod 0644 "/System/Library/Audio/UISounds/beep-beep.caf"
+    fi
+    killall -9 mediaserverd 2>/dev/null || true
+fi
+exit 0
