@@ -593,6 +593,7 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
 - (void)trackRevealAtDistance:(CGFloat)distance;
 - (void)finishRevealAtDistance:(CGFloat)distance velocity:(CGFloat)velocity;
 - (void)cancelReveal;
+- (void)openAnimated;
 - (void)closeAnimated:(BOOL)animated;
 - (void)refreshControls;
 - (void)confirmPowerAction:(LM18Control)control;
@@ -1458,6 +1459,13 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
     LM18SmoothAnimate(duration, ^{
         self.progress = target;
     }, complete);
+}
+
+- (void)openAnimated {
+    if ([self isVisible] || !LM18CanShowNotificationCenter()) return;
+    [self prepareReveal];
+    [self beginRevealPresentationIfNeeded];
+    [self settleOpen:YES velocity:0.0f];
 }
 
 - (void)closeAnimated:(BOOL)animated {

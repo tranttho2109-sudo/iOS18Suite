@@ -3472,6 +3472,42 @@ static void LM18DarwinPrefsChangedCallback(CFNotificationCenterRef center, void 
     });
 }
 
+static int gLM18AppTopEdgeSide = 0;
+static CFTimeInterval gLM18AppTopEdgeTime = 0.0;
+
+static void LM18TopEdgeSwipeCallback(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
+    if (!name) return;
+    if (CFStringCompare(name, CFSTR("com.lockmusic18.topRightSwipe"), 0) == kCFCompareEqualTo) {
+        gLM18AppTopEdgeSide = 1;
+        gLM18AppTopEdgeTime = CACurrentMediaTime();
+    } else if (CFStringCompare(name, CFSTR("com.lockmusic18.topLeftSwipe"), 0) == kCFCompareEqualTo) {
+        gLM18AppTopEdgeSide = -1;
+        gLM18AppTopEdgeTime = CACurrentMediaTime();
+    }
+}
+
+static UIImage *LM18ControlCenterToggleIconImage(void) {
+    static UIImage *cached = nil;
+    if (cached) return cached;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(16.0f, 16.0f), NO, [UIScreen mainScreen].scale);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    [[UIColor colorWithWhite:1.0f alpha:0.94f] setStroke];
+    [[UIColor colorWithWhite:1.0f alpha:0.94f] setFill];
+    // Top switch track + right knob
+    UIBezierPath *topTrack = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(1.5f, 2.2f, 13.0f, 5.2f) cornerRadius:2.6f];
+    topTrack.lineWidth = 1.2f;
+    [topTrack stroke];
+    CGContextFillEllipseInRect(ctx, CGRectMake(10.0f, 3.3f, 3.0f, 3.0f));
+    // Bottom switch track + left knob
+    UIBezierPath *botTrack = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(1.5f, 8.8f, 13.0f, 5.2f) cornerRadius:2.6f];
+    botTrack.lineWidth = 1.2f;
+    [botTrack stroke];
+    CGContextFillEllipseInRect(ctx, CGRectMake(3.0f, 9.9f, 3.0f, 3.0f));
+    cached = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return cached;
+}
+
 static void P18AttachAndActivateOverlayIfNeeded(UIView *lv);
 
 @implementation LM18LockController
@@ -3517,6 +3553,18 @@ static void P18AttachAndActivateOverlayIfNeeded(UIView *lv);
                                     NULL,
                                     LM18DarwinPrefsChangedCallback,
                                     CFSTR("com.solidglass.lockmusic18/prefsChanged"),
+                                    NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    NULL,
+                                    LM18TopEdgeSwipeCallback,
+                                    CFSTR("com.lockmusic18.topRightSwipe"),
+                                    NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    NULL,
+                                    LM18TopEdgeSwipeCallback,
+                                    CFSTR("com.lockmusic18.topLeftSwipe"),
                                     NULL,
                                     CFNotificationSuspensionBehaviorDeliverImmediately);
 
@@ -4013,8 +4061,8 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
         }
 
         CGFloat headerY = 26.0f;
-        self.notificationCenterTitle.frame = CGRectMake(rightX, headerY + 1.0f, rightW - 34.0f, 24.0f);
-        self.notificationCenterClearButton.frame = CGRectMake(rightX + rightW - 28.0f, headerY, 26.0f, 26.0f);
+        self.notificationCenterTitle.frame = CGRectMake(rightX, headerY + 1.0f, rightW - 68.0f, 24.0f);
+        self.notificationCenterClearButton.frame = CGRectMake(rightX + rightW - 62.0f, headerY, 26.0f, 26.0f);
         self.notificationCenterTable.frame = CGRectMake(rightX - 6.0f, headerY + 30.0f, rightW + 12.0f, MAX(0.0f, height - 38.0f - (headerY + 30.0f)));
         self.notificationCenterEmptyLabel.frame = CGRectMake(rightX, floorf((height - 26.0f) * 0.5f) - 10.0f, rightW, 26.0f);
         self.notificationCenterEmptyLabel.hidden = hasNotifications;
@@ -4159,6 +4207,19 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
     [close addGestureRecognizer:dismissPan];
     [panel addSubview:close];
 
+    if (LM18IsLandscapeOrientation(ori)) {
+        UIButton *ccBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+        ccBtn.frame = CGRectMake(width - 40.0f, 25.0f, 28.0f, 28.0f);
+        ccBtn.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.22f];
+        ccBtn.layer.cornerRadius = 14.0f;
+        ccBtn.layer.borderWidth = 0.5f;
+        ccBtn.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.28f].CGColor;
+        [ccBtn setImage:LM18ControlCenterToggleIconImage() forState:UIControlStateNormal];
+        ccBtn.accessibilityLabel = vietnamese ? @"Trung t\u00e2m \u0111i\u1ec1u khi\u1ec3n" : @"Control Center";
+        [ccBtn addTarget:self action:@selector(onOpenControlCenterFromNC) forControlEvents:UIControlEventTouchUpInside];
+        [panel addSubview:ccBtn];
+    }
+
     UIStatusBar *statusBar = LM18MakeNotificationCenterStatusBar(width);
     if (statusBar) [panel addSubview:statusBar];
 
@@ -4255,6 +4316,13 @@ static UIButton *LM18MakeNotificationClearButton(id target, SEL action) {
     } else {
         [self closeNotificationCenterAnimated:YES];
     }
+}
+
+- (void)onOpenControlCenterFromNC {
+    [self closeNotificationCenterAnimated:NO];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self.controlCenter openAnimated];
+    });
 }
 
 - (void)closeNotificationCenterAnimated:(BOOL)animated {
@@ -7013,7 +7081,9 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
     gLM18NotificationSwipeRoute = LM18NotificationSwipeStock;
     LM18LockController *controller = [LM18LockController sharedController];
 
-    CGFloat width = LM18OrientedScreenSize(LM18CurrentOrientation()).width;
+    UIInterfaceOrientation ori = LM18CurrentOrientation();
+    BOOL landscape = LM18IsLandscapeOrientation(ori);
+    CGFloat width = LM18OrientedScreenSize(ori).width;
     if (location.x < 0.0f || !LM18CanShowNotificationCenter()) {
         [controller closeNotificationCenterAnimated:NO];
         [controller.controlCenter closeAnimated:NO];
@@ -7021,7 +7091,16 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
         return;
     }
 
-    BOOL wantsControls = location.x >= width * (2.0f / 3.0f);
+    BOOL wantsControls = NO;
+    if (landscape && (CACurrentMediaTime() - gLM18AppTopEdgeTime) < 0.75 && gLM18AppTopEdgeSide != 0) {
+        wantsControls = (gLM18AppTopEdgeSide > 0);
+        gLM18AppTopEdgeSide = 0;
+    } else if (landscape) {
+        wantsControls = (location.x >= width * 0.50f);
+    } else {
+        wantsControls = (location.x >= width * (2.0f / 3.0f));
+    }
+
     BOOL controlsVisible = [controller.controlCenter isVisible];
     if ((wantsControls && controlsVisible) || (!wantsControls && controller.notificationCenterWindow)) {
         gLM18NotificationSwipeRoute = LM18NotificationSwipeIgnore;
@@ -7037,8 +7116,10 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
 
     BOOL hasTab = [self respondsToSelector:@selector(isShowingNotificationCenterTabControl)]
         && [self isShowingNotificationCenterTabControl];
-    if ((!hasTab && [self respondsToSelector:@selector(shouldShowNotificationCenterTabControlOnFirstSwipe)]
-        && [self shouldShowNotificationCenterTabControlOnFirstSwipe])
+    BOOL allowDirectFirstSwipe = (landscape || wantsControls);
+    if ((!allowDirectFirstSwipe && !hasTab
+         && [self respondsToSelector:@selector(shouldShowNotificationCenterTabControlOnFirstSwipe)]
+         && [self shouldShowNotificationCenterTabControlOnFirstSwipe])
         || (hasTab && ![self respondsToSelector:@selector(_hideNotificationCenterTabControl)])) {
         %orig;
         return;

@@ -2981,6 +2981,16 @@ static CGPoint S6PhysicalScreenPointForTouch(UITouch *t) {
         CGSize visSize = CGSizeZero;
         CGPoint visLoc = S6VisualPointFromPortraitPoint(rawLoc, screenSize, orient, &visSize);
 
+        // Notify LockMusic18 of exact visual top-edge left/right half in landscape
+        // so Control Center swipes in fullscreen video always route accurately.
+        if (UIInterfaceOrientationIsLandscape(orient) && visLoc.y <= 52.0f) {
+            if (visLoc.x >= visSize.width * 0.50f) {
+                S6PostDarwin(CFSTR("com.lockmusic18.topRightSwipe"));
+            } else {
+                S6PostDarwin(CFSTR("com.lockmusic18.topLeftSwipe"));
+            }
+        }
+
         CGFloat edgeBand = UIInterfaceOrientationIsLandscape(orient) ? 28.0f : 26.0f;
         CGFloat sideMargin = UIInterfaceOrientationIsLandscape(orient) ? 32.0f : 24.0f;
         if (visLoc.y < visSize.height - edgeBand) return NO;
