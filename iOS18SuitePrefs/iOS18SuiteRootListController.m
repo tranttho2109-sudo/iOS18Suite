@@ -61,6 +61,14 @@ static NSString *const kIOS18SuitePrefsPath = @"/var/mobile/Library/Preferences/
     [super setPreferenceValue:value specifier:specifier];
 }
 
+- (void)testReboundNotification {
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("com.solidglass.ios18suite/testRebound"),
+                                         NULL,
+                                         NULL,
+                                         true);
+}
+
 - (void)respringDevice {
     UIAlertView *av = [[UIAlertView alloc] initWithTitle:@"Respring SpringBoard?"
                                                  message:@"\u00c1p d\u1ee5ng c\u00e1c c\u00f4ng t\u1eafc b\u1eadt/t\u1eaft m\u1edbi trong iOS18Suite."

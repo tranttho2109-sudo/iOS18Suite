@@ -144,12 +144,20 @@
 			<key>label</key>
 			<string>Ép âm Rebound cho mọi ứng dụng</string>
 		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>action</key>
+			<string>testReboundNotification</string>
+			<key>label</key>
+			<string>Nghe thử âm Rebound &amp; Thông báo nổi</string>
+		</dict>
 
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>iOS18Suite v1.0.6 — Gói tổng hợp giao diện iOS 18 cho iOS 6 (iPhone 4S/5).</string>
+			<string>iOS18Suite v1.0.7 — Gói tổng hợp giao diện iOS 18 cho iOS 6 (iPhone 4S/5).</string>
 		</dict>
 		<dict>
 			<key>cell</key>

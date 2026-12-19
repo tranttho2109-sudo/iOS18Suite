@@ -8,6 +8,7 @@ control text eol=lf
 *.plist text eol=lf
 *.yml text eol=lf
 *.caf binary
+*.wav binary
 *.otf binary
 *.ttf binary
 *.png binary
