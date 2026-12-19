@@ -61,6 +61,7 @@ struct __GSEvent;
 
 @interface SBMediaController : NSObject
 + (id)sharedInstance;
+- (BOOL)isRingerMuted;
 - (BOOL)isPlaying;
 - (BOOL)hasTrack;
 - (BOOL)togglePlayPause;
@@ -3505,10 +3506,10 @@ static BOOL LM18ShouldUseFloatingBanner(void) {
 - (void)dismissAnimated:(BOOL)animated;
 @end
 
-static SystemSoundID gLM18ReboundSID = 0;
-static BOOL gLM18ReboundSIDTried = NO;
-static AVAudioPlayer *gLM18ReboundFallbackPlayer = nil;
+static NSData *gLM18ReboundAudioData = nil;
+static AVAudioPlayer *gLM18ReboundPlayer = nil;
 static CFTimeInterval gLM18LastReboundPlayTime = 0.0;
+static NSUInteger gLM18ReboundPlayGen = 0;
 
 static void LM18PlayReboundAlertSound(BOOL bypassRateLimit) {
     CFTimeInterval now = CACurrentMediaTime();
@@ -3517,51 +3518,70 @@ static void LM18PlayReboundAlertSound(BOOL bypassRateLimit) {
     }
     gLM18LastReboundPlayTime = now;
 
-    if (!gLM18ReboundSIDTried) {
-        gLM18ReboundSIDTried = YES;
+    // Respect hardware Mute/Ringer switch via SBMediaController (vibrate only when muted)
+    if (!bypassRateLimit) {
+        Class mcCls = NSClassFromString(@"SBMediaController");
+        if (mcCls && [mcCls respondsToSelector:@selector(sharedInstance)]) {
+            SBMediaController *mc = [mcCls sharedInstance];
+            if (mc && [mc respondsToSelector:@selector(isRingerMuted)] && [mc isRingerMuted]) {
+                AudioServicesPlaySystemSound(kSystemSoundID_Vibrate);
+                return;
+            }
+        }
+    }
+
+    if (!gLM18ReboundAudioData) {
         NSArray *candidates = [NSArray arrayWithObjects:
             @"/Library/Application Support/LockMusic18/rebound.wav",
             @"/Library/Themes/iOS18Sounds.theme/UISounds/sms-received1.caf",
             nil];
         for (NSString *path in candidates) {
-            if ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
-                NSURL *url = [NSURL fileURLWithPath:path];
-                SystemSoundID sid = 0;
-                if (AudioServicesCreateSystemSoundID((__bridge CFURLRef)url, &sid) == kAudioServicesNoError && sid != 0) {
-                    gLM18ReboundSID = sid;
-                    break;
-                }
+            NSData *data = [NSData dataWithContentsOfFile:path];
+            if (data.length > 128) {
+                gLM18ReboundAudioData = data;
+                break;
             }
         }
     }
 
-    if (gLM18ReboundSID != 0) {
-        AudioServicesPlayAlertSound(gLM18ReboundSID);
-        return;
-    }
-
-    // Fallback via AVAudioPlayer (Ambient category respects hardware Mute switch & never interrupts Music)
-    NSString *wavPath = @"/Library/Application Support/LockMusic18/rebound.wav";
-    if (![[NSFileManager defaultManager] fileExistsAtPath:wavPath]) {
-        wavPath = @"/Library/Themes/iOS18Sounds.theme/UISounds/sms-received1.caf";
-    }
-    if ([[NSFileManager defaultManager] fileExistsAtPath:wavPath]) {
+    if (gLM18ReboundAudioData.length > 128) {
         @try {
-            [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryAmbient error:nil];
-            if (!gLM18ReboundFallbackPlayer) {
-                gLM18ReboundFallbackPlayer = [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:wavPath] error:nil];
-                [gLM18ReboundFallbackPlayer prepareToPlay];
+            AVAudioSession *sess = [AVAudioSession sharedInstance];
+            [sess setCategory:AVAudioSessionCategoryPlayback
+                  withOptions:AVAudioSessionCategoryOptionMixWithOthers
+                        error:nil];
+            [sess setActive:YES error:nil];
+
+            if (!gLM18ReboundPlayer) {
+                gLM18ReboundPlayer = [[AVAudioPlayer alloc] initWithData:gLM18ReboundAudioData error:nil];
+                gLM18ReboundPlayer.volume = 1.0f;
+                [gLM18ReboundPlayer prepareToPlay];
             }
-            if (gLM18ReboundFallbackPlayer) {
-                [gLM18ReboundFallbackPlayer stop];
-                gLM18ReboundFallbackPlayer.currentTime = 0.0;
-                [gLM18ReboundFallbackPlayer play];
-                AudioServicesPlaySystemSound(kSystemSoundID_Vibrate);
-                return;
+            if (gLM18ReboundPlayer) {
+                [gLM18ReboundPlayer stop];
+                gLM18ReboundPlayer.currentTime = 0.0;
+                gLM18ReboundPlayer.volume = 1.0f;
+                if ([gLM18ReboundPlayer play]) {
+                    if (!bypassRateLimit) {
+                        AudioServicesPlaySystemSound(kSystemSoundID_Vibrate);
+                    }
+                    gLM18ReboundPlayGen += 1;
+                    NSUInteger gen = gLM18ReboundPlayGen;
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2400 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                        if (gLM18ReboundPlayGen == gen && (!gLM18ReboundPlayer || !gLM18ReboundPlayer.playing)) {
+                            @try {
+                                [[AVAudioSession sharedInstance] setActive:NO error:nil];
+                            } @catch (NSException *e) {
+                            }
+                        }
+                    });
+                    return;
+                }
             }
         } @catch (NSException *e) {
         }
     }
+
     AudioServicesPlayAlertSound((SystemSoundID)1007);
 }
 
