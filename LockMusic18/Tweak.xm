@@ -7077,6 +7077,11 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
 
 %hook SBUIController
 
+- (BOOL)shouldShowNotificationCenterTabControlOnFirstSwipe {
+    if (LM18CanShowNotificationCenter()) return NO;
+    return %orig;
+}
+
 - (void)_showNotificationsGestureBeganWithLocation:(CGPoint)location {
     gLM18NotificationSwipeRoute = LM18NotificationSwipeStock;
     LM18LockController *controller = [LM18LockController sharedController];
@@ -7116,15 +7121,9 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
 
     BOOL hasTab = [self respondsToSelector:@selector(isShowingNotificationCenterTabControl)]
         && [self isShowingNotificationCenterTabControl];
-    BOOL allowDirectFirstSwipe = (landscape || wantsControls);
-    if ((!allowDirectFirstSwipe && !hasTab
-         && [self respondsToSelector:@selector(shouldShowNotificationCenterTabControlOnFirstSwipe)]
-         && [self shouldShowNotificationCenterTabControlOnFirstSwipe])
-        || (hasTab && ![self respondsToSelector:@selector(_hideNotificationCenterTabControl)])) {
-        %orig;
-        return;
+    if (hasTab && [self respondsToSelector:@selector(_hideNotificationCenterTabControl)]) {
+        [self _hideNotificationCenterTabControl];
     }
-    if (hasTab) [self _hideNotificationCenterTabControl];
 
     if (wantsControls) {
         [controller closeNotificationCenterAnimated:NO];
