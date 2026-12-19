@@ -1,0 +1,251 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>title</key>
+	<string>LockMusic18</string>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Màu Đồng hồ &amp; Ngày tháng</string>
+			<key>footerText</key>
+			<string>Áp dụng ngay lập tức không cần Respring. Chọn "Tự nhập mã Hex" nếu muốn dùng mã màu bất kỳ (VD: #FF85B3).</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>defaults</key>
+			<string>com.solidglass.lockmusic18</string>
+			<key>key</key>
+			<string>clockColorPreset</string>
+			<key>default</key>
+			<string>#FFFFFF</string>
+			<key>label</key>
+			<string>Màu chữ</string>
+			<key>PostNotification</key>
+			<string>com.solidglass.lockmusic18/prefsChanged</string>
+			<key>validValues</key>
+			<array>
+				<string>#FFFFFF</string>
+				<string>#1C1C1E</string>
+				<string>#5AC8FA</string>
+				<string>#007AFF</string>
+				<string>#34C759</string>
+				<string>#30D1B8</string>
+				<string>#FFD60A</string>
+				<string>#FF9F0A</string>
+				<string>#FF85B3</string>
+				<string>#FF453A</string>
+				<string>#BF5AF2</string>
+				<string>custom</string>
+			</array>
+			<key>validTitles</key>
+			<array>
+				<string>Trắng (Mặc định iOS 18)</string>
+				<string>Đen than</string>
+				<string>Xanh dương sáng</string>
+				<string>Xanh biển đậm</string>
+				<string>Xanh lá</string>
+				<string>Xanh ngọc</string>
+				<string>Vàng nắng</string>
+				<string>Cam đào</string>
+				<string>Hồng pastel</string>
+				<string>Đỏ san hô</string>
+				<string>Tím oải hương</string>
+				<string>Tự nhập mã Hex bên dưới</string>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>defaults</key>
+			<string>com.solidglass.lockmusic18</string>
+			<key>key</key>
+			<string>clockCustomHex</string>
+			<key>default</key>
+			<string>#FFFFFF</string>
+			<key>label</key>
+			<string>Mã Hex đồng hồ</string>
+			<key>placeholder</key>
+			<string>#FFFFFF</string>
+			<key>noAutoCorrect</key>
+			<true/>
+			<key>PostNotification</key>
+			<string>com.solidglass.lockmusic18/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Độ rõ nét đồng hồ (55% ↔ 100%)</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>defaults</key>
+			<string>com.solidglass.lockmusic18</string>
+			<key>key</key>
+			<string>clockAlpha</string>
+			<key>default</key>
+			<real>0.97</real>
+			<key>min</key>
+			<real>0.55</real>
+			<key>max</key>
+			<real>1.0</real>
+			<key>PostNotification</key>
+			<string>com.solidglass.lockmusic18/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Độ phình đậm chữ đồng hồ (0% ↔ 100%)</string>
+			<key>footerText</key>
+			<string>Kéo sang phải để nét chữ đồng hồ phình to tròn hơn (giữ nguyên chiều cao). Xem thông số trực tiếp ở khung trên cùng.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>defaults</key>
+			<string>com.solidglass.lockmusic18</string>
+			<key>key</key>
+			<string>clockPlumpness</string>
+			<key>default</key>
+			<real>0.0</real>
+			<key>min</key>
+			<real>0.0</real>
+			<key>max</key>
+			<real>1.0</real>
+			<key>PostNotification</key>
+			<string>com.solidglass.lockmusic18/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Bố cục Widget bên phải</string>
+			<key>footerText</key>
+			<string>Đổi ngay lập tức không cần Respring giữa khung thời tiết chi tiết kiểu mới và 2 ô tròn kiểu cũ.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>defaults</key>
+			<string>com.solidglass.lockmusic18</string>
+			<key>key</key>
+			<string>rightWidgetStyle</string>
+			<key>default</key>
+			<string>weatherRect</string>
+			<key>label</key>
+			<string>Kiểu widget</string>
+			<key>PostNotification</key>
+			<string>com.solidglass.lockmusic18/prefsChanged</string>
+			<key>validValues</key>
+			<array>
+				<string>weatherRect</string>
+				<string>twoCircles</string>
+			</array>
+			<key>validTitles</key>
+			<array>
+				<string>Thời tiết chi tiết (Mới)</string>
+				<string>2 biểu tượng tròn (Cũ)</string>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Màu chữ &amp; Icon Widget</string>
+			<key>footerText</key>
+			<string>Mặc định đồng bộ theo màu đồng hồ. Có thể chọn màu riêng cho widget pin, thời tiết và nhiệt độ.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>defaults</key>
+			<string>com.solidglass.lockmusic18</string>
+			<key>key</key>
+			<string>widgetColorPreset</string>
+			<key>default</key>
+			<string>sync</string>
+			<key>label</key>
+			<string>Màu widget</string>
+			<key>PostNotification</key>
+			<string>com.solidglass.lockmusic18/prefsChanged</string>
+			<key>validValues</key>
+			<array>
+				<string>sync</string>
+				<string>#FFFFFF</string>
+				<string>#1C1C1E</string>
+				<string>#5AC8FA</string>
+				<string>#007AFF</string>
+				<string>#34C759</string>
+				<string>#30D1B8</string>
+				<string>#FFD60A</string>
+				<string>#FF9F0A</string>
+				<string>#FF85B3</string>
+				<string>#FF453A</string>
+				<string>#BF5AF2</string>
+				<string>custom</string>
+			</array>
+			<key>validTitles</key>
+			<array>
+				<string>Đồng bộ theo đồng hồ</string>
+				<string>Trắng</string>
+				<string>Đen than</string>
+				<string>Xanh dương sáng</string>
+				<string>Xanh biển đậm</string>
+				<string>Xanh lá</string>
+				<string>Xanh ngọc</string>
+				<string>Vàng nắng</string>
+				<string>Cam đào</string>
+				<string>Hồng pastel</string>
+				<string>Đỏ san hô</string>
+				<string>Tím oải hương</string>
+				<string>Tự nhập mã Hex bên dưới</string>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>defaults</key>
+			<string>com.solidglass.lockmusic18</string>
+			<key>key</key>
+			<string>widgetCustomHex</string>
+			<key>default</key>
+			<string>#FFFFFF</string>
+			<key>label</key>
+			<string>Mã Hex widget</string>
+			<key>placeholder</key>
+			<string>#FFFFFF</string>
+			<key>noAutoCorrect</key>
+			<true/>
+			<key>PostNotification</key>
+			<string>com.solidglass.lockmusic18/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Khôi phục</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Đặt lại màu trắng mặc định</string>
+			<key>action</key>
+			<string>resetDefaults</string>
+		</dict>
+	</array>
+</dict>
+</plist>

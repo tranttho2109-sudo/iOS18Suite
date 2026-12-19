@@ -1,0 +1,14 @@
+Package: com.solidglass.ios18suite
+Name: iOS18Suite
+Version: 1.0.1
+Architecture: iphoneos-arm
+Description: Complete iOS 18 experience for iOS 6 (iPhone 4S/5).
+ Combines LockMusic18 (Lock Screen, Notification Center, Control Center,
+ Passcode18, Alarm UI), HomeWidgets18, Switcher6, LiquidGlassFolders6,
+ LiquidGlassDock6, Volume18, unified Settings, and iOS18Sounds theme.
+Maintainer: SolidGlass26
+Author: SolidGlass26
+Section: Tweaks
+Depends: mobilesubstrate, preferenceloader
+Conflicts: com.solidglass.lockmusic18, com.solidglass.passcode18, com.solidglass.homewidgets18, com.solidglass.switcher6, com.solidglass.liquidglassfolders6, com.solidglass.liquidglassdock6, com.solidglass.volume18
+Replaces: com.solidglass.lockmusic18, com.solidglass.passcode18, com.solidglass.homewidgets18, com.solidglass.switcher6, com.solidglass.liquidglassfolders6, com.solidglass.liquidglassdock6, com.solidglass.volume18

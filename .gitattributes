@@ -1,0 +1,14 @@
+* text=auto eol=lf
+Makefile text eol=lf
+control text eol=lf
+*.xm text eol=lf
+*.inc text eol=lf
+*.m text eol=lf
+*.h text eol=lf
+*.plist text eol=lf
+*.yml text eol=lf
+*.caf binary
+*.otf binary
+*.ttf binary
+*.png binary
+*.jpg binary

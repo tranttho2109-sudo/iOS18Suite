@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Bật / Tắt từng tính năng</string>
+			<key>footerText</key>
+			<string>Tắt tính năng nào sẽ không nạp hook của tính năng đó. Sau khi đổi công tắc, bấm Áp dụng (Respring) ở cuối trang.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.solidglass.ios18suite</string>
+			<key>key</key>
+			<string>enableLockMusic</string>
+			<key>label</key>
+			<string>Màn hình khóa &amp; TT Điều khiển</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.solidglass.ios18suite</string>
+			<key>key</key>
+			<string>enableHomeWidgets</string>
+			<key>label</key>
+			<string>Widget màn hình chính</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.solidglass.ios18suite</string>
+			<key>key</key>
+			<string>enableSwitcher</string>
+			<key>label</key>
+			<string>Đa nhiệm &amp; Thanh Home Bar</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.solidglass.ios18suite</string>
+			<key>key</key>
+			<string>enableFolders</string>
+			<key>label</key>
+			<string>Thư mục Liquid Glass</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.solidglass.ios18suite</string>
+			<key>key</key>
+			<string>enableDock</string>
+			<key>label</key>
+			<string>Thanh Dock Liquid Glass</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.solidglass.ios18suite</string>
+			<key>key</key>
+			<string>enableVolume</string>
+			<key>label</key>
+			<string>Thanh âm lượng cạnh trái</string>
+		</dict>
+
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Tùy chỉnh chi tiết</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>LM18RootListController</string>
+			<key>isController</key>
+			<true/>
+			<key>label</key>
+			<string>Màn hình khóa (Đồng hồ &amp; Widget)</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>HW18RootListController</string>
+			<key>isController</key>
+			<true/>
+			<key>label</key>
+			<string>Quản lý Widget màn hình chính</string>
+		</dict>
+
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Âm thanh iOS 18</string>
+			<key>footerText</key>
+			<string>Bộ âm thanh iOS18Sounds (âm sạc + thông báo Rebound) đã được cài sẵn vào /Library/Themes/iOS18Sounds.theme. Mở WinterBoard và bật iOS18Sounds lên đầu danh sách để sử dụng.</string>
+		</dict>
+
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>iOS18Suite v1.0.1 — Gói tổng hợp giao diện iOS 18 cho iOS 6 (iPhone 4S/5).</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>action</key>
+			<string>respringDevice</string>
+			<key>label</key>
+			<string>Áp dụng thay đổi (Respring)</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>iOS18Suite</string>
+</dict>
+</plist>
