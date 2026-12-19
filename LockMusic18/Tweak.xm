@@ -3476,12 +3476,15 @@ static int gLM18AppTopEdgeSide = 0;
 static CFTimeInterval gLM18AppTopEdgeTime = 0.0;
 
 static BOOL gLM18ForceReboundSound = YES;
+static BOOL gLM18EnableFloatingBanner = YES;
 static BOOL gLM18SuiteSoundPrefLoaded = NO;
 
 static void LM18ReloadSuiteSoundPreference(void) {
     NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.solidglass.ios18suite.plist"];
     id v = d ? [d objectForKey:@"forceReboundSound"] : nil;
     gLM18ForceReboundSound = v ? [v boolValue] : YES;
+    id bv = d ? [d objectForKey:@"enableFloatingBanner"] : nil;
+    gLM18EnableFloatingBanner = bv ? [bv boolValue] : YES;
     gLM18SuiteSoundPrefLoaded = YES;
 }
 
@@ -3489,6 +3492,17 @@ static BOOL LM18ShouldForceReboundSound(void) {
     if (!gLM18SuiteSoundPrefLoaded) LM18ReloadSuiteSoundPreference();
     return gLM18ForceReboundSound;
 }
+
+static BOOL LM18ShouldUseFloatingBanner(void) {
+    if (!gLM18SuiteSoundPrefLoaded) LM18ReloadSuiteSoundPreference();
+    return gLM18EnableFloatingBanner;
+}
+
+@interface LM18FloatingBannerController : NSObject
++ (LM18FloatingBannerController *)sharedBanner;
+- (void)showBulletin:(id)bulletin;
+- (void)dismissAnimated:(BOOL)animated;
+@end
 
 static SystemSoundID LM18ReboundSystemSoundID(void) {
     static SystemSoundID sReboundSID = 0;
@@ -7171,10 +7185,12 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
     }
 
     if (wantsControls) {
+        [[LM18FloatingBannerController sharedBanner] dismissAnimated:NO];
         [controller closeNotificationCenterAnimated:NO];
         gLM18NotificationSwipeRoute = LM18NotificationSwipeControlCenter;
         [controller.controlCenter prepareReveal];
     } else {
+        [[LM18FloatingBannerController sharedBanner] dismissAnimated:NO];
         [controller.controlCenter closeAnimated:NO];
         gLM18NotificationSwipeRoute = LM18NotificationSwipeReveal;
     }
@@ -7230,6 +7246,7 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
 
 - (void)activeInterfaceOrientationWillChangeToOrientation:(int)orientation {
     LM18LockController *controller = [LM18LockController sharedController];
+    [[LM18FloatingBannerController sharedBanner] dismissAnimated:NO];
     [controller closeNotificationCenterAnimated:NO];
     [controller.controlCenter closeAnimated:NO];
     [controller.controlCenter discardPreparedInterface];
@@ -7380,10 +7397,413 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
 
 %end
 
+// ============================================================================
+// iOS 18 Floating Notification Banner (Portrait & Landscape, Everywhere)
+// ============================================================================
+@interface LM18BannerWindow : UIWindow
+@property (nonatomic, weak) UIView *hitTargetView;
+@end
+
+@implementation LM18BannerWindow
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (self.hidden || self.alpha <= 0.01f || !self.hitTargetView || self.hitTargetView.hidden) {
+        return nil;
+    }
+    CGPoint localPt = [self convertPoint:point toView:self.hitTargetView];
+    if (CGRectContainsPoint(self.hitTargetView.bounds, localPt)) {
+        return [super hitTest:point withEvent:event];
+    }
+    return nil;
+}
+
+@end
+
+@interface LM18FloatingBannerController () <UIGestureRecognizerDelegate>
+@property (nonatomic, strong) LM18BannerWindow *bannerWindow;
+@property (nonatomic, strong) UIView *rotContainer;
+@property (nonatomic, strong) UIView *bannerWrap;
+@property (nonatomic, strong) UIView *bannerCard;
+@property (nonatomic, strong) CAGradientLayer *sheenLayer;
+@property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *timeLabel;
+@property (nonatomic, strong) UILabel *bodyLabel;
+@property (nonatomic, strong) NSTimer *dismissTimer;
+@property (nonatomic, strong) id currentBulletin;
+@property (nonatomic, copy) NSString *currentSectionID;
+@property (nonatomic, assign) UIInterfaceOrientation activeOrientation;
+@property (nonatomic, assign) BOOL bannerVisible;
+@property (nonatomic, assign) BOOL dragging;
+@property (nonatomic, assign) NSUInteger bannerToken;
+@end
+
+@implementation LM18FloatingBannerController
+
++ (LM18FloatingBannerController *)sharedBanner {
+    static LM18FloatingBannerController *shared = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        shared = [[LM18FloatingBannerController alloc] init];
+    });
+    return shared;
+}
+
+- (void)invalidateDismissTimer {
+    if (self.dismissTimer) {
+        [self.dismissTimer invalidate];
+        self.dismissTimer = nil;
+    }
+}
+
+- (void)scheduleDismissAfter:(NSTimeInterval)delay {
+    [self invalidateDismissTimer];
+    self.dismissTimer = [NSTimer scheduledTimerWithTimeInterval:delay
+                                                         target:self
+                                                       selector:@selector(onAutoDismissTimer)
+                                                       userInfo:nil
+                                                        repeats:NO];
+}
+
+- (void)onAutoDismissTimer {
+    [self invalidateDismissTimer];
+    if (!self.dragging && self.bannerVisible) {
+        [self dismissAnimated:YES];
+    }
+}
+
+- (void)buildBannerWindowIfNeeded {
+    if (self.bannerWindow) return;
+
+    CGRect screenBounds = [UIScreen mainScreen].bounds;
+    LM18BannerWindow *win = [[LM18BannerWindow alloc] initWithFrame:screenBounds];
+    win.windowLevel = UIWindowLevelStatusBar + 85.0f;
+    win.backgroundColor = [UIColor clearColor];
+    win.opaque = NO;
+    win.hidden = YES;
+
+    UIView *rot = [[UIView alloc] initWithFrame:screenBounds];
+    rot.backgroundColor = [UIColor clearColor];
+    [win addSubview:rot];
+
+    UIView *wrap = [[UIView alloc] initWithFrame:CGRectMake(8.0f, 22.0f, 304.0f, 62.0f)];
+    wrap.backgroundColor = [UIColor clearColor];
+    wrap.layer.shadowColor = [UIColor blackColor].CGColor;
+    wrap.layer.shadowOpacity = 0.44f;
+    wrap.layer.shadowRadius = 12.0f;
+    wrap.layer.shadowOffset = CGSizeMake(0.0f, 5.0f);
+    [rot addSubview:wrap];
+
+    UIView *card = [[UIView alloc] initWithFrame:wrap.bounds];
+    card.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    card.backgroundColor = [UIColor colorWithRed:0.11f green:0.11f blue:0.13f alpha:0.84f];
+    card.layer.cornerRadius = 20.0f;
+    card.layer.borderWidth = 0.5f;
+    card.layer.borderColor = [UIColor colorWithWhite:1.0f alpha:0.22f].CGColor;
+    card.clipsToBounds = YES;
+    [wrap addSubview:card];
+
+    CAGradientLayer *sheen = [CAGradientLayer layer];
+    sheen.frame = card.bounds;
+    sheen.colors = [NSArray arrayWithObjects:
+        (id)[UIColor colorWithWhite:1.0f alpha:0.15f].CGColor,
+        (id)[UIColor colorWithWhite:1.0f alpha:0.03f].CGColor,
+        (id)[UIColor colorWithWhite:0.0f alpha:0.08f].CGColor,
+        nil];
+    sheen.locations = [NSArray arrayWithObjects:
+        [NSNumber numberWithFloat:0.0f],
+        [NSNumber numberWithFloat:0.45f],
+        [NSNumber numberWithFloat:1.0f],
+        nil];
+    [card.layer addSublayer:sheen];
+
+    UIImageView *icon = [[UIImageView alloc] initWithFrame:CGRectMake(12.0f, 12.0f, 38.0f, 38.0f)];
+    icon.contentMode = UIViewContentModeScaleAspectFill;
+    icon.layer.cornerRadius = 9.0f;
+    icon.clipsToBounds = YES;
+    icon.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.12f];
+    [card addSubview:icon];
+
+    UILabel *timeLbl = [[UILabel alloc] initWithFrame:CGRectMake(236.0f, 12.0f, 54.0f, 16.0f)];
+    timeLbl.backgroundColor = [UIColor clearColor];
+    timeLbl.textColor = [UIColor colorWithWhite:1.0f alpha:0.62f];
+    timeLbl.font = [UIFont fontWithName:@"HelveticaNeue" size:11.5f];
+    if (!timeLbl.font) timeLbl.font = [UIFont systemFontOfSize:11.5f];
+    timeLbl.textAlignment = NSTextAlignmentRight;
+    [card addSubview:timeLbl];
+
+    UILabel *titleLbl = [[UILabel alloc] initWithFrame:CGRectMake(60.0f, 11.0f, 170.0f, 18.0f)];
+    titleLbl.backgroundColor = [UIColor clearColor];
+    titleLbl.textColor = [UIColor whiteColor];
+    titleLbl.font = [UIFont fontWithName:@"HelveticaNeue-Bold" size:13.5f];
+    if (!titleLbl.font) titleLbl.font = [UIFont boldSystemFontOfSize:13.5f];
+    titleLbl.lineBreakMode = NSLineBreakByTruncatingTail;
+    titleLbl.numberOfLines = 1;
+    [card addSubview:titleLbl];
+
+    UILabel *bodyLbl = [[UILabel alloc] initWithFrame:CGRectMake(60.0f, 29.0f, 230.0f, 18.0f)];
+    bodyLbl.backgroundColor = [UIColor clearColor];
+    bodyLbl.textColor = [UIColor colorWithWhite:1.0f alpha:0.90f];
+    bodyLbl.font = [UIFont fontWithName:@"HelveticaNeue" size:13.0f];
+    if (!bodyLbl.font) bodyLbl.font = [UIFont systemFontOfSize:13.0f];
+    bodyLbl.lineBreakMode = NSLineBreakByTruncatingTail;
+    bodyLbl.numberOfLines = 2;
+    [card addSubview:bodyLbl];
+
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onBannerTapped:)];
+    tap.delegate = self;
+    [wrap addGestureRecognizer:tap];
+
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onBannerPan:)];
+    pan.maximumNumberOfTouches = 1;
+    pan.delegate = self;
+    [wrap addGestureRecognizer:pan];
+
+    win.hitTargetView = wrap;
+
+    self.bannerWindow = win;
+    self.rotContainer = rot;
+    self.bannerWrap = wrap;
+    self.bannerCard = card;
+    self.sheenLayer = sheen;
+    self.iconView = icon;
+    self.titleLabel = titleLbl;
+    self.timeLabel = timeLbl;
+    self.bodyLabel = bodyLbl;
+}
+
+- (void)layoutForOrientation:(UIInterfaceOrientation)ori title:(NSString *)title body:(NSString *)body {
+    self.activeOrientation = ori;
+    CGRect screenBounds = [UIScreen mainScreen].bounds;
+    CGSize oriented = LM18OrientedScreenSize(ori);
+    CGRect rotBounds = CGRectMake(0.0f, 0.0f, oriented.width, oriented.height);
+
+    self.rotContainer.transform = CGAffineTransformIdentity;
+    self.rotContainer.bounds = rotBounds;
+    self.rotContainer.center = CGPointMake(screenBounds.size.width * 0.5f, screenBounds.size.height * 0.5f);
+    self.rotContainer.transform = CGAffineTransformMakeRotation(LM18RotationAngleForOrientation(ori));
+
+    BOOL landscape = LM18IsLandscapeOrientation(ori);
+    CGFloat cardW = landscape ? MIN(344.0f, oriented.width - 32.0f) : MAX(260.0f, oriented.width - 16.0f);
+    CGFloat cardX = floorf((oriented.width - cardW) * 0.5f);
+    CGFloat cardY = landscape ? 10.0f : 22.0f;
+
+    NSString *nowStr = LM18IsVietnamese() ? @"b\u00e2y gi\u1edd" : @"now";
+    self.timeLabel.text = nowStr;
+    CGSize timeSz = [nowStr sizeWithFont:self.timeLabel.font constrainedToSize:CGSizeMake(72.0f, 18.0f) lineBreakMode:NSLineBreakByClipping];
+    CGFloat timeW = ceilf(timeSz.width) + 2.0f;
+    CGFloat rightPad = 14.0f;
+    CGFloat textX = 60.0f;
+    CGFloat titleW = MAX(80.0f, cardW - textX - rightPad - timeW - 8.0f);
+    CGFloat bodyW = MAX(100.0f, cardW - textX - rightPad);
+
+    self.titleLabel.text = title;
+    self.bodyLabel.text = body;
+
+    CGFloat bodyH = 0.0f;
+    if (body.length > 0) {
+        CGSize bsz = [body sizeWithFont:self.bodyLabel.font constrainedToSize:CGSizeMake(bodyW, 36.0f) lineBreakMode:NSLineBreakByTruncatingTail];
+        bodyH = MAX(17.0f, MIN(35.0f, ceilf(bsz.height)));
+    }
+
+    CGFloat cardH = (bodyH > 22.0f) ? 76.0f : ((bodyH > 0.0f) ? 62.0f : 56.0f);
+    CGFloat iconY = floorf((cardH - 38.0f) * 0.5f);
+
+    CGAffineTransform savedTransform = self.bannerWrap.transform;
+    self.bannerWrap.transform = CGAffineTransformIdentity;
+    self.bannerWrap.frame = CGRectMake(cardX, cardY, cardW, cardH);
+    self.bannerCard.frame = self.bannerWrap.bounds;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.sheenLayer.frame = self.bannerCard.bounds;
+    self.bannerWrap.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bannerWrap.bounds cornerRadius:20.0f].CGPath;
+    [CATransaction commit];
+
+    self.iconView.frame = CGRectMake(12.0f, iconY, 38.0f, 38.0f);
+    if (bodyH > 0.0f) {
+        CGFloat topBlockY = (cardH >= 74.0f) ? 10.0f : 11.0f;
+        self.titleLabel.frame = CGRectMake(textX, topBlockY, titleW, 18.0f);
+        self.timeLabel.frame = CGRectMake(cardW - rightPad - timeW, topBlockY + 1.0f, timeW, 16.0f);
+        self.bodyLabel.frame = CGRectMake(textX, topBlockY + 18.0f, bodyW, bodyH);
+        self.bodyLabel.hidden = NO;
+    } else {
+        CGFloat midY = floorf((cardH - 18.0f) * 0.5f);
+        self.titleLabel.frame = CGRectMake(textX, midY, titleW, 18.0f);
+        self.timeLabel.frame = CGRectMake(cardW - rightPad - timeW, midY + 1.0f, timeW, 16.0f);
+        self.bodyLabel.hidden = YES;
+    }
+    self.bannerWrap.transform = savedTransform;
+}
+
+- (void)showBulletin:(id)bulletin {
+    if (!bulletin || !LM18IsSpringBoardUnlocked()) return;
+    if (__atomic_load_n(&gLM18NotificationCenterVisible, __ATOMIC_RELAXED)) return;
+    LM18LockController *lc = [LM18LockController sharedController];
+    if ([lc.controlCenter isVisible]) return;
+
+    NSString *secID = LM18BulletinSectionID(bulletin);
+    if (secID.length == 0) return;
+
+    NSString *rawTitle = nil;
+    NSString *rawSub = nil;
+    NSString *rawMsg = nil;
+    @try {
+        if ([bulletin respondsToSelector:@selector(title)]) rawTitle = [(LM18BulletinStub *)bulletin title];
+        if ([bulletin respondsToSelector:@selector(subtitle)]) rawSub = [(LM18BulletinStub *)bulletin subtitle];
+        if ([bulletin respondsToSelector:@selector(message)]) rawMsg = [(LM18BulletinStub *)bulletin message];
+    } @catch (NSException *e) {
+    }
+    NSString *appName = LM18AppDisplayNameForSectionID(secID);
+    NSString *headline = (rawTitle.length > 0) ? rawTitle : appName;
+    NSString *body = @"";
+    if (rawSub.length > 0 && rawMsg.length > 0) {
+        body = [NSString stringWithFormat:@"%@: %@", rawSub, rawMsg];
+    } else if (rawMsg.length > 0) {
+        body = rawMsg;
+    } else if (rawSub.length > 0) {
+        body = rawSub;
+    }
+
+    [self buildBannerWindowIfNeeded];
+    self.currentBulletin = bulletin;
+    self.currentSectionID = secID;
+    self.iconView.image = LM18AppIconForSectionID(secID, headline);
+
+    UIInterfaceOrientation ori = LM18CurrentOrientation();
+    BOOL alreadyShowing = (self.bannerVisible && !self.bannerWindow.hidden && self.activeOrientation == ori);
+
+    self.bannerToken += 1;
+    self.dragging = NO;
+    [self.bannerWrap.layer removeAllAnimations];
+    [self layoutForOrientation:ori title:(headline ? headline : @"") body:body];
+
+    if (alreadyShowing) {
+        self.bannerWrap.transform = CGAffineTransformMakeScale(1.03f, 1.03f);
+        self.bannerWrap.alpha = 1.0f;
+        LM18SmoothAnimate(0.24, ^{
+            self.bannerWrap.transform = CGAffineTransformIdentity;
+        }, nil);
+    } else {
+        CGFloat offY = -(CGRectGetMaxY(self.bannerWrap.frame) + 22.0f);
+        self.bannerWrap.transform = CGAffineTransformMakeTranslation(0.0f, offY);
+        self.bannerWrap.alpha = 0.0f;
+        self.bannerWindow.hidden = NO;
+        self.bannerVisible = YES;
+        [CATransaction begin];
+        [CATransaction setAnimationTimingFunction:
+            [CAMediaTimingFunction functionWithControlPoints:0.22f :1.00f :0.36f :1.00f]];
+        [UIView animateWithDuration:0.38
+                              delay:0.0
+                            options:(UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState)
+                         animations:^{
+            self.bannerWrap.transform = CGAffineTransformIdentity;
+            self.bannerWrap.alpha = 1.0f;
+        } completion:nil];
+        [CATransaction commit];
+    }
+
+    [self scheduleDismissAfter:4.5];
+}
+
+- (void)dismissAnimated:(BOOL)animated {
+    [self invalidateDismissTimer];
+    self.dragging = NO;
+    if (!self.bannerWindow || self.bannerWindow.hidden) {
+        self.bannerVisible = NO;
+        return;
+    }
+    self.bannerVisible = NO;
+    self.bannerToken += 1;
+    NSUInteger token = self.bannerToken;
+
+    if (!animated) {
+        [self.bannerWrap.layer removeAllAnimations];
+        self.bannerWindow.hidden = YES;
+        self.bannerWrap.transform = CGAffineTransformIdentity;
+        self.bannerWrap.alpha = 1.0f;
+        self.currentBulletin = nil;
+        self.currentSectionID = nil;
+        return;
+    }
+
+    CGFloat offY = -(CGRectGetMaxY(self.bannerWrap.frame) + 24.0f);
+    LM18SmoothAnimate(0.26, ^{
+        self.bannerWrap.transform = CGAffineTransformMakeTranslation(0.0f, offY);
+        self.bannerWrap.alpha = 0.0f;
+    }, ^(BOOL finished) {
+        if (self.bannerToken != token) return;
+        self.bannerWindow.hidden = YES;
+        self.bannerWrap.transform = CGAffineTransformIdentity;
+        self.bannerWrap.alpha = 1.0f;
+        self.currentBulletin = nil;
+        self.currentSectionID = nil;
+    });
+}
+
+- (void)onBannerTapped:(UITapGestureRecognizer *)tap {
+    if (!self.bannerVisible) return;
+    NSString *secID = [self.currentSectionID copy];
+    id bul = self.currentBulletin;
+    [self dismissAnimated:YES];
+
+    if (bul) {
+        LM18RemoveUnreadBulletinObj(bul);
+        LM18ClearBulletinFromSystemObservers(bul, secID);
+        [[LM18LockController sharedController] handleNotificationsDataChanged:NO];
+    }
+    if (secID.length > 0) {
+        [[LM18LockController sharedController] launchBundleIdentifier:secID];
+    }
+}
+
+- (void)onBannerPan:(UIPanGestureRecognizer *)pan {
+    if (!self.bannerVisible) return;
+    CGPoint tr = [pan translationInView:self.rotContainer];
+    CGPoint vel = [pan velocityInView:self.rotContainer];
+
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        self.dragging = YES;
+        [self invalidateDismissTimer];
+    } else if (pan.state == UIGestureRecognizerStateChanged) {
+        CGFloat ty = tr.y;
+        if (ty > 0.0f) ty = MIN(14.0f, ty * 0.28f);
+        self.bannerWrap.transform = CGAffineTransformMakeTranslation(0.0f, ty);
+        if (ty < -8.0f) {
+            self.bannerWrap.alpha = MAX(0.35f, 1.0f + ty / 90.0f);
+        } else {
+            self.bannerWrap.alpha = 1.0f;
+        }
+    } else if (pan.state == UIGestureRecognizerStateEnded ||
+               pan.state == UIGestureRecognizerStateCancelled ||
+               pan.state == UIGestureRecognizerStateFailed) {
+        self.dragging = NO;
+        if (tr.y < -16.0f || vel.y < -220.0f) {
+            [self dismissAnimated:YES];
+        } else {
+            LM18SmoothAnimate(0.26, ^{
+                self.bannerWrap.transform = CGAffineTransformIdentity;
+                self.bannerWrap.alpha = 1.0f;
+            }, nil);
+            [self scheduleDismissAfter:3.2];
+        }
+    }
+}
+
+@end
+
 %hook SBBulletinBannerController
 
 - (void)_queueBulletin:(id)bulletin {
     if (__atomic_load_n(&gLM18NotificationCenterVisible, __ATOMIC_RELAXED)) return;
+    if ([[[LM18LockController sharedController] controlCenter] isVisible]) return;
+    if (LM18ShouldUseFloatingBanner() && bulletin && !LM18IsClockAlarmBulletin(bulletin) && LM18IsSpringBoardUnlocked()) {
+        if (LM18IsRealUserBulletin(bulletin)) {
+            LM18RunOnMainSyncOrAsync(^{
+                [[LM18FloatingBannerController sharedBanner] showBulletin:bulletin];
+            });
+            return;
+        }
+    }
     %orig;
 }
 
@@ -7591,6 +8011,7 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
 }
 
 - (void)lock {
+    [[LM18FloatingBannerController sharedBanner] dismissAnimated:NO];
     [[LM18LockController sharedController] handleScreenDim];
     %orig;
     SBAwayView *avNow = [self respondsToSelector:@selector(awayView)] ? [self awayView] : nil;
