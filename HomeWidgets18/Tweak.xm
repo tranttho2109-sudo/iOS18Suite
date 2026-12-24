@@ -61,6 +61,8 @@ static const NSInteger kHW18SnapViewTag   = 281899;
 @interface SBSearchController : NSObject
 @end
 
+@class HW18WeatherData;
+
 @interface HW18TodayView : UIView
 - (void)reloadPrefsAndRebuild;
 - (void)refreshContentWithWeather:(HW18WeatherData *)weather;
@@ -3313,6 +3315,207 @@ foundCell:
     return YES;
 }
 
+// ============================================================================
+// Authentic iOS 18 Today View (Replaces Left Spotlight Page, Zero Search Bar!)
+// ============================================================================
+@interface HW18TodayScrollView : UIScrollView
+@end
+
+@implementation HW18TodayScrollView
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if (gestureRecognizer == self.panGestureRecognizer) {
+        CGPoint v = [self.panGestureRecognizer velocityInView:self];
+        if (fabsf((float)v.x) > fabsf((float)v.y) * 1.30f) {
+            return NO;
+        }
+    }
+    return [super gestureRecognizerShouldBegin:gestureRecognizer];
+}
+
+- (BOOL)touchesShouldCancelInContentView:(UIView *)view {
+    return YES;
+}
+
+@end
+
+@interface HW18TodayView ()
+@property (nonatomic, strong) HW18TodayScrollView *scrollView;
+@property (nonatomic, strong) NSMutableArray *cards;
+@property (nonatomic, assign) CGFloat lastLayoutWidth;
+@end
+
+@implementation HW18TodayView
+
+- (id)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.backgroundColor = [UIColor colorWithWhite:0.0f alpha:0.22f];
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        self.cards = [NSMutableArray array];
+
+        self.scrollView = [[HW18TodayScrollView alloc] initWithFrame:self.bounds];
+        self.scrollView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        self.scrollView.backgroundColor = [UIColor clearColor];
+        self.scrollView.showsVerticalScrollIndicator = NO;
+        self.scrollView.showsHorizontalScrollIndicator = NO;
+        self.scrollView.alwaysBounceVertical = YES;
+        self.scrollView.directionalLockEnabled = YES;
+        self.scrollView.delaysContentTouches = NO;
+        self.scrollView.canCancelContentTouches = YES;
+        [self addSubview:self.scrollView];
+
+        [self reloadPrefsAndRebuild];
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (fabsf((float)(self.bounds.size.width - self.lastLayoutWidth)) > 2.0f && self.bounds.size.width >= 200.0f) {
+        [self layoutCardFrames];
+    }
+}
+
+- (NSArray *)loadTodayWidgetConfigs {
+    NSDictionary *raw = [NSDictionary dictionaryWithContentsOfFile:kHW18TodayPrefsPath];
+    NSArray *arr = [raw isKindOfClass:[NSDictionary class]] ? [raw objectForKey:@"widgets"] : nil;
+    NSMutableArray *configs = [NSMutableArray array];
+    if ([arr isKindOfClass:[NSArray class]]) {
+        for (id item in arr) {
+            if (![item isKindOfClass:[NSDictionary class]]) continue;
+            HW18WidgetConfig *cfg = [HW18WidgetConfig fromDictionary:(NSDictionary *)item];
+            if (cfg && cfg.enabled) {
+                [configs addObject:cfg];
+            }
+        }
+        return configs;
+    }
+
+    // Authentic iOS 18 default Today View stack (Weather 4x2, Battery 2x2 + Calendar 2x2, Music 4x2)
+    NSDictionary *d1 = [NSDictionary dictionaryWithObjectsAndKeys:
+        @"tv_weather", @"id", @"weather", @"type", @"4x2", @"size", @"auto", @"theme",
+        [NSNumber numberWithBool:YES], @"enabled", nil];
+    NSDictionary *d2 = [NSDictionary dictionaryWithObjectsAndKeys:
+        @"tv_battery", @"id", @"battery", @"type", @"2x2", @"size", @"dark", @"theme",
+        [NSNumber numberWithBool:YES], @"enabled", nil];
+    NSDictionary *d3 = [NSDictionary dictionaryWithObjectsAndKeys:
+        @"tv_calendar", @"id", @"calendar", @"type", @"2x2", @"size", @"light", @"theme",
+        [NSNumber numberWithBool:YES], @"enabled", nil];
+    NSDictionary *d4 = [NSDictionary dictionaryWithObjectsAndKeys:
+        @"tv_music", @"id", @"music", @"type", @"4x2", @"size", @"dark", @"theme",
+        [NSNumber numberWithBool:YES], @"enabled", nil];
+    NSArray *defs = [NSArray arrayWithObjects:d1, d2, d3, d4, nil];
+    for (NSDictionary *d in defs) {
+        [configs addObject:[HW18WidgetConfig fromDictionary:d]];
+    }
+    return configs;
+}
+
+- (void)layoutCardFrames {
+    CGFloat w = self.bounds.size.width;
+    if (w < 200.0f) w = 320.0f;
+    self.lastLayoutWidth = w;
+
+    CGFloat pad = 14.0f;
+    CGFloat gap = 12.0f;
+    CGFloat fullW = w - pad * 2.0f;
+    CGFloat halfW = floorf((float)((fullW - gap) * 0.5f));
+    CGFloat cardH = 138.0f;
+    CGFloat y = 30.0f;
+
+    NSUInteger i = 0;
+    while (i < self.cards.count) {
+        HW18WidgetCardView *card = [self.cards objectAtIndex:i];
+        BOOL isSmall = [card.config.size isEqualToString:@"2x2"];
+        if (isSmall) {
+            card.frame = CGRectMake(pad, y, halfW, cardH);
+            if (i + 1 < self.cards.count) {
+                HW18WidgetCardView *nextCard = [self.cards objectAtIndex:i + 1];
+                if ([nextCard.config.size isEqualToString:@"2x2"]) {
+                    nextCard.frame = CGRectMake(pad + halfW + gap, y, halfW, cardH);
+                    i += 2;
+                    y += cardH + gap;
+                    continue;
+                }
+            }
+            i += 1;
+            y += cardH + gap;
+        } else {
+            card.frame = CGRectMake(pad, y, fullW, cardH);
+            i += 1;
+            y += cardH + gap;
+        }
+    }
+
+    self.scrollView.contentSize = CGSizeMake(w, MAX(self.bounds.size.height + 1.0f, y + 26.0f));
+}
+
+- (void)reloadPrefsAndRebuild {
+    for (UIView *sub in [self.scrollView.subviews copy]) {
+        [sub removeFromSuperview];
+    }
+    [self.cards removeAllObjects];
+
+    NSArray *configs = [self loadTodayWidgetConfigs];
+    HW18Manager *mgr = HW18SharedManager();
+    if (!mgr.cachedWeather || !mgr.cachedWeather.valid) {
+        mgr.cachedWeather = HW18LoadWeatherData();
+        mgr.lastWeatherFetch = CFAbsoluteTimeGetCurrent();
+    }
+
+    for (HW18WidgetConfig *cfg in configs) {
+        HW18WidgetCardView *card = [[HW18WidgetCardView alloc] initWithConfig:cfg];
+        card.isTodayViewWidget = YES;
+        [card applyConfig:cfg showLabel:NO];
+        [card refreshContentWithWeather:mgr.cachedWeather];
+        [self.scrollView addSubview:card];
+        [self.cards addObject:card];
+    }
+    [self layoutCardFrames];
+}
+
+- (void)refreshContentWithWeather:(HW18WeatherData *)weather {
+    for (HW18WidgetCardView *card in self.cards) {
+        [card refreshContentWithWeather:weather];
+    }
+}
+
+@end
+
+static void HW18SyncTodayViewInSearchView(UIView *searchView) {
+    if (!searchView) return;
+    gHW18SearchHostView = searchView;
+    BOOL enabled = HW18TodayViewIsEnabled();
+
+    if (!enabled) {
+        if (gHW18TodayView && gHW18TodayView.superview == searchView) {
+            [gHW18TodayView removeFromSuperview];
+        }
+        for (UIView *sub in searchView.subviews) {
+            sub.hidden = NO;
+        }
+        return;
+    }
+
+    if (!gHW18TodayView) {
+        gHW18TodayView = [[HW18TodayView alloc] initWithFrame:searchView.bounds];
+    }
+    if (gHW18TodayView.superview != searchView) {
+        [searchView addSubview:gHW18TodayView];
+    }
+    if (!CGRectEqualToRect(gHW18TodayView.frame, searchView.bounds) && searchView.bounds.size.width >= 200.0f) {
+        gHW18TodayView.frame = searchView.bounds;
+    }
+    for (UIView *sub in searchView.subviews) {
+        if (sub != gHW18TodayView) {
+            sub.hidden = YES;
+        }
+    }
+    gHW18TodayView.hidden = NO;
+    [searchView bringSubviewToFront:gHW18TodayView];
+}
+
 %group HW18Hooks
 
 %hook SBIconListView
@@ -3626,207 +3829,6 @@ foundCell:
 }
 
 %end
-
-// ============================================================================
-// Authentic iOS 18 Today View (Replaces Left Spotlight Page, Zero Search Bar!)
-// ============================================================================
-@interface HW18TodayScrollView : UIScrollView
-@end
-
-@implementation HW18TodayScrollView
-
-- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
-    if (gestureRecognizer == self.panGestureRecognizer) {
-        CGPoint v = [self.panGestureRecognizer velocityInView:self];
-        if (fabsf((float)v.x) > fabsf((float)v.y) * 1.30f) {
-            return NO;
-        }
-    }
-    return [super gestureRecognizerShouldBegin:gestureRecognizer];
-}
-
-- (BOOL)touchesShouldCancelInContentView:(UIView *)view {
-    return YES;
-}
-
-@end
-
-@interface HW18TodayView ()
-@property (nonatomic, strong) HW18TodayScrollView *scrollView;
-@property (nonatomic, strong) NSMutableArray *cards;
-@property (nonatomic, assign) CGFloat lastLayoutWidth;
-@end
-
-@implementation HW18TodayView
-
-- (id)initWithFrame:(CGRect)frame {
-    self = [super initWithFrame:frame];
-    if (self) {
-        self.backgroundColor = [UIColor colorWithWhite:0.0f alpha:0.22f];
-        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        self.cards = [NSMutableArray array];
-
-        self.scrollView = [[HW18TodayScrollView alloc] initWithFrame:self.bounds];
-        self.scrollView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        self.scrollView.backgroundColor = [UIColor clearColor];
-        self.scrollView.showsVerticalScrollIndicator = NO;
-        self.scrollView.showsHorizontalScrollIndicator = NO;
-        self.scrollView.alwaysBounceVertical = YES;
-        self.scrollView.directionalLockEnabled = YES;
-        self.scrollView.delaysContentTouches = NO;
-        self.scrollView.canCancelContentTouches = YES;
-        [self addSubview:self.scrollView];
-
-        [self reloadPrefsAndRebuild];
-    }
-    return self;
-}
-
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    if (fabsf((float)(self.bounds.size.width - self.lastLayoutWidth)) > 2.0f && self.bounds.size.width >= 200.0f) {
-        [self layoutCardFrames];
-    }
-}
-
-- (NSArray *)loadTodayWidgetConfigs {
-    NSDictionary *raw = [NSDictionary dictionaryWithContentsOfFile:kHW18TodayPrefsPath];
-    NSArray *arr = [raw isKindOfClass:[NSDictionary class]] ? [raw objectForKey:@"widgets"] : nil;
-    NSMutableArray *configs = [NSMutableArray array];
-    if ([arr isKindOfClass:[NSArray class]]) {
-        for (id item in arr) {
-            if (![item isKindOfClass:[NSDictionary class]]) continue;
-            HW18WidgetConfig *cfg = [HW18WidgetConfig configFromDictionary:(NSDictionary *)item];
-            if (cfg && cfg.enabled) {
-                [configs addObject:cfg];
-            }
-        }
-        return configs;
-    }
-
-    // Authentic iOS 18 default Today View stack (Weather 4x2, Battery 2x2 + Calendar 2x2, Music 4x2)
-    NSDictionary *d1 = [NSDictionary dictionaryWithObjectsAndKeys:
-        @"tv_weather", @"id", @"weather", @"type", @"4x2", @"size", @"auto", @"theme",
-        [NSNumber numberWithBool:YES], @"enabled", nil];
-    NSDictionary *d2 = [NSDictionary dictionaryWithObjectsAndKeys:
-        @"tv_battery", @"id", @"battery", @"type", @"2x2", @"size", @"dark", @"theme",
-        [NSNumber numberWithBool:YES], @"enabled", nil];
-    NSDictionary *d3 = [NSDictionary dictionaryWithObjectsAndKeys:
-        @"tv_calendar", @"id", @"calendar", @"type", @"2x2", @"size", @"light", @"theme",
-        [NSNumber numberWithBool:YES], @"enabled", nil];
-    NSDictionary *d4 = [NSDictionary dictionaryWithObjectsAndKeys:
-        @"tv_music", @"id", @"music", @"type", @"4x2", @"size", @"dark", @"theme",
-        [NSNumber numberWithBool:YES], @"enabled", nil];
-    NSArray *defs = [NSArray arrayWithObjects:d1, d2, d3, d4, nil];
-    for (NSDictionary *d in defs) {
-        [configs addObject:[HW18WidgetConfig configFromDictionary:d]];
-    }
-    return configs;
-}
-
-- (void)layoutCardFrames {
-    CGFloat w = self.bounds.size.width;
-    if (w < 200.0f) w = 320.0f;
-    self.lastLayoutWidth = w;
-
-    CGFloat pad = 14.0f;
-    CGFloat gap = 12.0f;
-    CGFloat fullW = w - pad * 2.0f;
-    CGFloat halfW = floorf((float)((fullW - gap) * 0.5f));
-    CGFloat cardH = 138.0f;
-    CGFloat y = 30.0f;
-
-    NSUInteger i = 0;
-    while (i < self.cards.count) {
-        HW18WidgetCardView *card = [self.cards objectAtIndex:i];
-        BOOL isSmall = [card.config.size isEqualToString:@"2x2"];
-        if (isSmall) {
-            card.frame = CGRectMake(pad, y, halfW, cardH);
-            if (i + 1 < self.cards.count) {
-                HW18WidgetCardView *nextCard = [self.cards objectAtIndex:i + 1];
-                if ([nextCard.config.size isEqualToString:@"2x2"]) {
-                    nextCard.frame = CGRectMake(pad + halfW + gap, y, halfW, cardH);
-                    i += 2;
-                    y += cardH + gap;
-                    continue;
-                }
-            }
-            i += 1;
-            y += cardH + gap;
-        } else {
-            card.frame = CGRectMake(pad, y, fullW, cardH);
-            i += 1;
-            y += cardH + gap;
-        }
-    }
-
-    self.scrollView.contentSize = CGSizeMake(w, MAX(self.bounds.size.height + 1.0f, y + 26.0f));
-}
-
-- (void)reloadPrefsAndRebuild {
-    for (UIView *sub in [self.scrollView.subviews copy]) {
-        [sub removeFromSuperview];
-    }
-    [self.cards removeAllObjects];
-
-    NSArray *configs = [self loadTodayWidgetConfigs];
-    HW18Manager *mgr = HW18SharedManager();
-    if (!mgr.cachedWeather || !mgr.cachedWeather.valid) {
-        mgr.cachedWeather = HW18LoadWeatherData();
-        mgr.lastWeatherFetch = CFAbsoluteTimeGetCurrent();
-    }
-
-    for (HW18WidgetConfig *cfg in configs) {
-        HW18WidgetCardView *card = [[HW18WidgetCardView alloc] initWithConfig:cfg];
-        card.isTodayViewWidget = YES;
-        [card applyConfig:cfg showLabel:NO];
-        [card refreshContentWithWeather:mgr.cachedWeather];
-        [self.scrollView addSubview:card];
-        [self.cards addObject:card];
-    }
-    [self layoutCardFrames];
-}
-
-- (void)refreshContentWithWeather:(HW18WeatherData *)weather {
-    for (HW18WidgetCardView *card in self.cards) {
-        [card refreshContentWithWeather:weather];
-    }
-}
-
-@end
-
-static void HW18SyncTodayViewInSearchView(UIView *searchView) {
-    if (!searchView) return;
-    gHW18SearchHostView = searchView;
-    BOOL enabled = HW18TodayViewIsEnabled();
-
-    if (!enabled) {
-        if (gHW18TodayView && gHW18TodayView.superview == searchView) {
-            [gHW18TodayView removeFromSuperview];
-        }
-        for (UIView *sub in searchView.subviews) {
-            sub.hidden = NO;
-        }
-        return;
-    }
-
-    if (!gHW18TodayView) {
-        gHW18TodayView = [[HW18TodayView alloc] initWithFrame:searchView.bounds];
-    }
-    if (gHW18TodayView.superview != searchView) {
-        [searchView addSubview:gHW18TodayView];
-    }
-    if (!CGRectEqualToRect(gHW18TodayView.frame, searchView.bounds) && searchView.bounds.size.width >= 200.0f) {
-        gHW18TodayView.frame = searchView.bounds;
-    }
-    for (UIView *sub in searchView.subviews) {
-        if (sub != gHW18TodayView) {
-            sub.hidden = YES;
-        }
-    }
-    gHW18TodayView.hidden = NO;
-    [searchView bringSubviewToFront:gHW18TodayView];
-}
 
 %hook SBSearchView
 
