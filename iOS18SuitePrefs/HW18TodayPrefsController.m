@@ -4,6 +4,7 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <time.h>
+#import "HW18PhotoCropController.h"
 
 @interface PSViewController : UIViewController
 @end
@@ -284,7 +285,7 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
             UIImagePickerController *picker = [[UIImagePickerController alloc] init];
             picker.sourceType = UIImagePickerControllerSourceTypePhotoLibrary;
             picker.delegate = self;
-            picker.allowsEditing = YES;
+            picker.allowsEditing = NO;
             [self presentViewController:picker animated:YES completion:nil];
         }
     } else {
@@ -332,25 +333,42 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
 }
 
 - (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary *)info {
-    UIImage *img = [info objectForKey:UIImagePickerControllerEditedImage];
-    if (!img) img = [info objectForKey:UIImagePickerControllerOriginalImage];
-    if (img && self.widgetDict) {
-        UIImage *scaled = HW18TodayResizeImage(img, 640.0f);
-        NSData *jpg = UIImageJPEGRepresentation(scaled, 0.86f);
-        if (jpg && jpg.length > 0) {
-            [[NSFileManager defaultManager] createDirectoryAtPath:kHW18TodayPhotosDir withIntermediateDirectories:YES attributes:nil error:nil];
-            NSString *filePath = [NSString stringWithFormat:@"%@/tv_%@_%ld.jpg", kHW18TodayPhotosDir, self.widgetId, (long)time(NULL)];
-            NSString *oldPath = [self.widgetDict objectForKey:@"photoPath"];
-            if (oldPath.length > 0) {
-                [[NSFileManager defaultManager] removeItemAtPath:oldPath error:nil];
-            }
-            if ([jpg writeToFile:filePath atomically:YES]) {
-                [self.widgetDict setObject:filePath forKey:@"photoPath"];
-                [self commitAndReload:YES];
-            }
-        }
+    UIImage *img = [info objectForKey:UIImagePickerControllerOriginalImage];
+    if (!img) img = [info objectForKey:UIImagePickerControllerEditedImage];
+    if (!img) {
+        [picker dismissViewControllerAnimated:YES completion:nil];
+        return;
     }
-    [picker dismissViewControllerAnimated:YES completion:nil];
+    BOOL isWide = [[self.widgetDict objectForKey:@"size"] isEqualToString:@"4x2"];
+    __weak HW18TodayWidgetEditorController *weakSelf = self;
+    [picker dismissViewControllerAnimated:NO completion:^{
+        HW18TodayWidgetEditorController *ss = weakSelf;
+        if (!ss) return;
+        HW18PhotoCropController *cropper = [[HW18PhotoCropController alloc] initWithImage:img isWide:isWide onCancel:^{
+            HW18TodayWidgetEditorController *s2 = weakSelf;
+            if (s2) [s2 dismissViewControllerAnimated:YES completion:nil];
+        } onFinish:^(UIImage *croppedImage) {
+            HW18TodayWidgetEditorController *s2 = weakSelf;
+            if (!s2) return;
+            if (croppedImage && s2.widgetDict) {
+                NSData *jpg = UIImageJPEGRepresentation(croppedImage, 0.88f);
+                if (jpg && jpg.length > 0) {
+                    [[NSFileManager defaultManager] createDirectoryAtPath:kHW18TodayPhotosDir withIntermediateDirectories:YES attributes:nil error:nil];
+                    NSString *filePath = [NSString stringWithFormat:@"%@/tv_%@_%ld.jpg", kHW18TodayPhotosDir, s2.widgetId, (long)time(NULL)];
+                    NSString *oldPath = [s2.widgetDict objectForKey:@"photoPath"];
+                    if (oldPath.length > 0) {
+                        [[NSFileManager defaultManager] removeItemAtPath:oldPath error:nil];
+                    }
+                    if ([jpg writeToFile:filePath atomically:YES]) {
+                        [s2.widgetDict setObject:filePath forKey:@"photoPath"];
+                        [s2 commitAndReload:YES];
+                    }
+                }
+            }
+            [s2 dismissViewControllerAnimated:YES completion:nil];
+        }];
+        [ss presentViewController:cropper animated:YES completion:nil];
+    }];
 }
 
 - (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
