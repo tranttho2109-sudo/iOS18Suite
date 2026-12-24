@@ -77,13 +77,24 @@ static __weak UIView *gHW18SearchHostView = nil;
 static __weak UIScrollView *gHW18IconScrollView = nil;
 static UIImageView *gHW18TodayBlurView = nil;
 static UIImage *gHW18CachedBlurredWallpaper = nil;
+static NSArray *gHW18CachedSlideTargets = nil;
+static __weak UIView *gHW18CachedSlideHost = nil;
+static __weak HW18WeatherData *gHW18TodayLastWeather = nil;
 static CGFloat gHW18LastTodayProgress = -1.0f;
 
+static int gHW18TodayEnabledCached = -1;
+
 static BOOL HW18TodayViewIsEnabled(void) {
-    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:kHW18TodayPrefsPath];
-    if (![d isKindOfClass:[NSDictionary class]]) return YES;
-    id en = [d objectForKey:@"enabled"];
-    return (en && [en respondsToSelector:@selector(boolValue)]) ? [en boolValue] : YES;
+    if (gHW18TodayEnabledCached < 0) {
+        NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:kHW18TodayPrefsPath];
+        if (![d isKindOfClass:[NSDictionary class]]) {
+            gHW18TodayEnabledCached = 1;
+        } else {
+            id en = [d objectForKey:@"enabled"];
+            gHW18TodayEnabledCached = (en && [en respondsToSelector:@selector(boolValue)]) ? ([en boolValue] ? 1 : 0) : 1;
+        }
+    }
+    return (gHW18TodayEnabledCached == 1);
 }
 
 @interface SBIconController : NSObject
@@ -3477,15 +3488,24 @@ foundCell:
         card.isTodayViewWidget = YES;
         [card applyConfig:cfg showLabel:NO];
         [card refreshContentWithWeather:mgr.cachedWeather];
+        // Pre-bake each Today View card into a single flat GPU texture (eliminates 4x shadow+cornerRadius FBO passes during swipe!)
+        card.layer.rasterizationScale = [UIScreen mainScreen].scale;
+        card.layer.shouldRasterize = YES;
         [self.scrollView addSubview:card];
         [self.cards addObject:card];
     }
+    gHW18TodayLastWeather = mgr.cachedWeather;
     [self layoutCardFrames];
 }
 
 - (void)refreshContentWithWeather:(HW18WeatherData *)weather {
+    gHW18TodayLastWeather = weather;
+    CGFloat sc = [UIScreen mainScreen].scale;
     for (HW18WidgetCardView *card in self.cards) {
+        card.layer.shouldRasterize = NO;
         [card refreshContentWithWeather:weather];
+        card.layer.rasterizationScale = sc;
+        card.layer.shouldRasterize = YES;
     }
 }
 
@@ -3570,36 +3590,38 @@ static UIImage *HW18CaptureBlurredWallpaper(UIWindow *win) {
     return result;
 }
 
-static void HW18UpdateTodayTransitionForScrollView(UIScrollView *sv) {
-    if (!sv || !sv.superview) return;
-    BOOL hasSearch = (gHW18SearchHostView && gHW18SearchHostView.superview == sv);
-    if (!hasSearch) {
-        for (UIView *sub in sv.subviews) {
-            if ([NSStringFromClass([sub class]) isEqualToString:@"SBSearchView"]) {
-                gHW18SearchHostView = sub;
-                hasSearch = YES;
-                break;
-            }
-        }
+static void HW18PrewarmTodayBlurBackdrop(UIScrollView *sv, BOOL forceRecapture) {
+    if (!sv || !sv.superview || !sv.window) return;
+    if (!HW18TodayViewIsEnabled()) return;
+    if (forceRecapture || !gHW18CachedBlurredWallpaper) {
+        UIImage *img = HW18CaptureBlurredWallpaper(sv.window);
+        if (img) gHW18CachedBlurredWallpaper = img;
     }
-    if (!hasSearch) return;
-    gHW18IconScrollView = sv;
-
-    BOOL enabled = HW18TodayViewIsEnabled();
-    CGFloat pageW = MAX(320.0f, sv.bounds.size.width);
-    CGFloat progress = enabled ? MAX(0.0f, MIN(1.0f, (pageW - sv.contentOffset.x) / pageW)) : 0.0f;
-
-    if (fabsf((float)(progress - gHW18LastTodayProgress)) < 0.002f && progress <= 0.001f) {
-        return;
-    }
-    gHW18LastTodayProgress = progress;
-
-    // 1. Slide Dock (including LiquidGlassDock6) & PageControl right along with Home Screen Page 1!
     UIView *host = sv.superview;
-    CGAffineTransform slideT = (progress > 0.001f)
-        ? CGAffineTransformMakeTranslation(progress * pageW, 0.0f)
-        : CGAffineTransformIdentity;
+    if (!gHW18TodayBlurView) {
+        gHW18TodayBlurView = [[UIImageView alloc] initWithFrame:host.bounds];
+        gHW18TodayBlurView.userInteractionEnabled = NO;
+        gHW18TodayBlurView.contentMode = UIViewContentModeScaleAspectFill;
+        gHW18TodayBlurView.clipsToBounds = YES;
+        gHW18TodayBlurView.alpha = 0.0f;
+        gHW18TodayBlurView.hidden = YES;
+    }
+    if (gHW18CachedBlurredWallpaper && gHW18TodayBlurView.image != gHW18CachedBlurredWallpaper) {
+        gHW18TodayBlurView.image = gHW18CachedBlurredWallpaper;
+    }
+    if (gHW18TodayBlurView.superview != host) {
+        [host insertSubview:gHW18TodayBlurView belowSubview:sv];
+    }
+    CGRect fullInHost = [host convertRect:sv.window.bounds fromView:sv.window];
+    if (!CGRectEqualToRect(gHW18TodayBlurView.frame, fullInHost)) {
+        gHW18TodayBlurView.frame = fullInHost;
+    }
+}
 
+static void HW18RebuildCachedSlideTargets(UIScrollView *sv) {
+    if (!sv || !sv.superview) return;
+    UIView *host = sv.superview;
+    gHW18CachedSlideHost = host;
     NSMutableArray *slideTargets = [NSMutableArray array];
     NSMutableArray *containers = [NSMutableArray arrayWithObject:host];
     if (host.superview && host.superview != sv.window) {
@@ -3615,7 +3637,6 @@ static void HW18UpdateTodayTransitionForScrollView(UIScrollView *sv) {
             }
         }
     }
-    // Also check SBIconController dock / dockContainerView directly if not already in slideTargets
     Class icCls = NSClassFromString(@"SBIconController");
     if (icCls && [icCls respondsToSelector:@selector(sharedInstance)]) {
         SBIconController *ic = [icCls sharedInstance];
@@ -3630,47 +3651,68 @@ static void HW18UpdateTodayTransitionForScrollView(UIScrollView *sv) {
             if (!parentAlreadyTracked) [slideTargets addObject:dockV];
         }
     }
-    for (UIView *t in slideTargets) {
-        if (!CGAffineTransformEqualToTransform(t.transform, slideT)) {
-            t.transform = slideT;
+    gHW18CachedSlideTargets = [slideTargets copy];
+}
+
+static void HW18UpdateTodayTransitionForScrollView(UIScrollView *sv) {
+    if (!sv || !sv.superview) return;
+    if (gHW18IconScrollView != sv) {
+        BOOL hasSearch = (gHW18SearchHostView && gHW18SearchHostView.superview == sv);
+        if (!hasSearch) {
+            for (UIView *sub in sv.subviews) {
+                if ([NSStringFromClass([sub class]) isEqualToString:@"SBSearchView"]) {
+                    gHW18SearchHostView = sub;
+                    hasSearch = YES;
+                    break;
+                }
+            }
         }
+        if (!hasSearch) return;
+        gHW18IconScrollView = sv;
     }
 
-    // Ensure Today View has full window height once attached to window
-    if (progress > 0.01f && gHW18TodayView && sv.window &&
-        gHW18TodayView.bounds.size.height < sv.window.bounds.size.height - 10.0f && gHW18SearchHostView) {
-        CGRect winB = sv.window.bounds;
-        CGPoint orgInWin = [gHW18SearchHostView convertPoint:CGPointZero toView:sv.window];
-        gHW18TodayView.frame = CGRectMake(0.0f, -orgInWin.y, winB.size.width, winB.size.height);
+    CGFloat pageW = MAX(320.0f, sv.bounds.size.width);
+    CGFloat offX = sv.contentOffset.x;
+    // Ultra-fast early exit on normal Page 1 <-> Page 2 <-> Page 3 scrolling (0 allocations!)
+    if (offX >= pageW && gHW18LastTodayProgress <= 0.001f) {
+        return;
     }
 
-    // 2. Smoothly fade in vImage-blurred Wallpaper behind both Home Screen icons & Today View widgets!
+    BOOL enabled = HW18TodayViewIsEnabled();
+    CGFloat progress = enabled ? MAX(0.0f, MIN(1.0f, (pageW - offX) / pageW)) : 0.0f;
+    if (fabsf((float)(progress - gHW18LastTodayProgress)) < 0.002f && progress > 0.001f && progress < 0.999f) {
+        return;
+    }
+    gHW18LastTodayProgress = progress;
+
+    UIView *host = sv.superview;
+    if (!gHW18CachedSlideTargets || gHW18CachedSlideTargets.count == 0 || gHW18CachedSlideHost != host) {
+        HW18RebuildCachedSlideTargets(sv);
+    }
+
+    CGAffineTransform slideT = (progress > 0.001f)
+        ? CGAffineTransformMakeTranslation(progress * pageW, 0.0f)
+        : CGAffineTransformIdentity;
+
+    // Pure GPU 0-allocation frame update (disables implicit CALayer animations!)
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (UIView *t in gHW18CachedSlideTargets) {
+        t.transform = slideT;
+    }
     if (progress > 0.002f) {
-        if (!gHW18CachedBlurredWallpaper && sv.window) {
-            gHW18CachedBlurredWallpaper = HW18CaptureBlurredWallpaper(sv.window);
+        if (!gHW18TodayBlurView || gHW18TodayBlurView.superview != host || !gHW18TodayBlurView.image) {
+            HW18PrewarmTodayBlurBackdrop(sv, NO);
         }
-        if (!gHW18TodayBlurView) {
-            gHW18TodayBlurView = [[UIImageView alloc] initWithFrame:host.bounds];
-            gHW18TodayBlurView.userInteractionEnabled = NO;
-            gHW18TodayBlurView.contentMode = UIViewContentModeScaleAspectFill;
-            gHW18TodayBlurView.clipsToBounds = YES;
+        if (gHW18TodayBlurView) {
+            if (gHW18TodayBlurView.hidden) gHW18TodayBlurView.hidden = NO;
+            gHW18TodayBlurView.alpha = progress;
         }
-        if (gHW18TodayBlurView.image != gHW18CachedBlurredWallpaper && gHW18CachedBlurredWallpaper) {
-            gHW18TodayBlurView.image = gHW18CachedBlurredWallpaper;
-        }
-        if (gHW18TodayBlurView.superview != host) {
-            [host insertSubview:gHW18TodayBlurView belowSubview:sv];
-        }
-        CGRect fullInHost = sv.window ? [host convertRect:sv.window.bounds fromView:sv.window] : host.bounds;
-        if (!CGRectEqualToRect(gHW18TodayBlurView.frame, fullInHost)) {
-            gHW18TodayBlurView.frame = fullInHost;
-        }
-        gHW18TodayBlurView.hidden = NO;
-        gHW18TodayBlurView.alpha = progress;
-    } else if (gHW18TodayBlurView) {
+    } else if (gHW18TodayBlurView && !gHW18TodayBlurView.hidden) {
         gHW18TodayBlurView.alpha = 0.0f;
         gHW18TodayBlurView.hidden = YES;
     }
+    [CATransaction commit];
 }
 
 static void HW18SyncTodayViewInSearchView(UIView *searchView) {
@@ -3722,7 +3764,10 @@ static void HW18SyncTodayViewInSearchView(UIView *searchView) {
     [searchView bringSubviewToFront:gHW18TodayView];
 
     if ([searchView.superview isKindOfClass:[UIScrollView class]]) {
-        HW18UpdateTodayTransitionForScrollView((UIScrollView *)searchView.superview);
+        UIScrollView *sv = (UIScrollView *)searchView.superview;
+        HW18RebuildCachedSlideTargets(sv);
+        HW18PrewarmTodayBlurBackdrop(sv, NO);
+        HW18UpdateTodayTransitionForScrollView(sv);
     }
 }
 
@@ -4101,11 +4146,8 @@ static void HW18SyncTodayViewInSearchView(UIView *searchView) {
 
 - (void)controllerWasActivated {
     if (HW18TodayViewIsEnabled()) {
-        if (gHW18SearchHostView) {
-            HW18SyncTodayViewInSearchView(gHW18SearchHostView);
-        }
         HW18Manager *mgr = HW18SharedManager();
-        if (gHW18TodayView) {
+        if (gHW18TodayView && mgr.cachedWeather && gHW18TodayLastWeather != mgr.cachedWeather) {
             [gHW18TodayView refreshContentWithWeather:mgr.cachedWeather];
         }
         return;
@@ -4159,8 +4201,9 @@ static void HW18Weather18UpdatedCallback(CFNotificationCenterRef center, void *o
 
 static void HW18TodayPrefsChangedCallback(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
     dispatch_async(dispatch_get_main_queue(), ^{
+        gHW18TodayEnabledCached = -1;
         [HW18SharedManager().photoCache removeAllObjects];
-        gHW18CachedBlurredWallpaper = nil;
+        gHW18CachedSlideTargets = nil;
         gHW18LastTodayProgress = -1.0f;
         if (gHW18SearchHostView) {
             HW18SyncTodayViewInSearchView(gHW18SearchHostView);
@@ -4169,6 +4212,7 @@ static void HW18TodayPrefsChangedCallback(CFNotificationCenterRef center, void *
             [gHW18TodayView reloadPrefsAndRebuild];
         }
         if (gHW18IconScrollView) {
+            HW18PrewarmTodayBlurBackdrop(gHW18IconScrollView, YES);
             HW18UpdateTodayTransitionForScrollView(gHW18IconScrollView);
         }
     });
@@ -4233,8 +4277,14 @@ static void HW18TodayPrefsChangedCallback(CFNotificationCenterRef center, void *
                     object:nil
                      queue:[NSOperationQueue mainQueue]
                 usingBlock:^(NSNotification *note) {
-        gHW18CachedBlurredWallpaper = nil;
         HW18Manager *mgr = HW18SharedManager();
+        // Refresh blurred wallpaper off-swipe 1.4s after unlock (never stalls first swipe!)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            UIScrollView *sv = gHW18IconScrollView;
+            if (sv && !sv.dragging && !sv.decelerating) {
+                HW18PrewarmTodayBlurBackdrop(sv, YES);
+            }
+        });
         [mgr refreshAllContent];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.55 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (mgr.widgetsScattered) {
