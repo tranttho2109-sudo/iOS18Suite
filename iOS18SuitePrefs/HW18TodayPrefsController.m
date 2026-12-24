@@ -75,6 +75,7 @@ static NSString *HW18TodayTypeName(NSString *type) {
 static NSString *HW18TodayThemeName(NSString *theme) {
     if ([theme isEqualToString:@"light"]) return @"S\u00e1ng";
     if ([theme isEqualToString:@"dark"])  return @"T\u1ed1i";
+    if ([theme isEqualToString:@"glass"]) return @"K\u00ednh";
     return @"T\u1ef1 \u0111\u1ed9ng";
 }
 
@@ -215,8 +216,13 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         NSString *p = [self.widgetDict objectForKey:@"photoPath"];
-        BOOL hasPhoto = (p.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:p]);
-        cell.textLabel.text = hasPhoto ? @"\u0110\u1ed5i \u1ea3nh t\u1eeb Th\u01b0 vi\u1ec7n" : @"Ch\u1ecdn \u1ea3nh t\u1eeb Th\u01b0 vi\u1ec7n";
+        UIImage *img = (p.length > 0) ? [UIImage imageWithContentsOfFile:p] : nil;
+        cell.textLabel.text = img ? @"\u0110\u1ed5i \u1ea3nh t\u1eeb Th\u01b0 vi\u1ec7n..." : @"Ch\u1ecdn \u1ea3nh t\u1eeb Th\u01b0 vi\u1ec7n...";
+        if (img) {
+            cell.imageView.image = HW18TodayResizeImage(img, 64.0f);
+            cell.imageView.layer.cornerRadius = 6.0f;
+            cell.imageView.clipsToBounds = YES;
+        }
         return cell;
     }
 
@@ -261,7 +267,7 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
                                                         delegate:self
                                                cancelButtonTitle:@"H\u1ee7y"
                                           destructiveButtonTitle:nil
-                                               otherButtonTitles:@"T\u1ef1 \u0111\u1ed9ng", @"S\u00e1ng", @"T\u1ed1i", nil];
+                                               otherButtonTitles:@"T\u1ef1 \u0111\u1ed9ng", @"S\u00e1ng", @"T\u1ed1i", @"K\u00ednh", nil];
         as.tag = 103;
         [as showInView:self.view];
     } else if (indexPath.section == 1) {
@@ -278,12 +284,16 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
             UIImagePickerController *picker = [[UIImagePickerController alloc] init];
             picker.sourceType = UIImagePickerControllerSourceTypePhotoLibrary;
             picker.delegate = self;
-            picker.allowsEditing = NO;
+            picker.allowsEditing = YES;
             [self presentViewController:picker animated:YES completion:nil];
         }
     } else {
         NSMutableArray *widgets = [self.prefsRoot objectForKey:@"widgets"];
         if (self.widgetIndex >= 0 && (NSUInteger)self.widgetIndex < widgets.count) {
+            NSString *oldPath = [self.widgetDict objectForKey:@"photoPath"];
+            if (oldPath.length > 0) {
+                [[NSFileManager defaultManager] removeItemAtPath:oldPath error:nil];
+            }
             [widgets removeObjectAtIndex:(NSUInteger)self.widgetIndex];
             HW18TodaySavePrefsRoot(self.prefsRoot);
             if (self.onChanged) self.onChanged();
@@ -313,7 +323,7 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
         }
         [self commitAndReload:YES];
     } else if (actionSheet.tag == 103) {
-        NSArray *themes = [NSArray arrayWithObjects:@"auto", @"light", @"dark", nil];
+        NSArray *themes = [NSArray arrayWithObjects:@"auto", @"light", @"dark", @"glass", nil];
         if (buttonIndex >= 0 && (NSUInteger)buttonIndex < themes.count) {
             [self.widgetDict setObject:[themes objectAtIndex:(NSUInteger)buttonIndex] forKey:@"theme"];
             [self commitAndReload:YES];
@@ -322,16 +332,22 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
 }
 
 - (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary *)info {
-    UIImage *img = [info objectForKey:UIImagePickerControllerOriginalImage];
+    UIImage *img = [info objectForKey:UIImagePickerControllerEditedImage];
+    if (!img) img = [info objectForKey:UIImagePickerControllerOriginalImage];
     if (img && self.widgetDict) {
         UIImage *scaled = HW18TodayResizeImage(img, 640.0f);
-        NSData *jpg = UIImageJPEGRepresentation(scaled, 0.85f);
+        NSData *jpg = UIImageJPEGRepresentation(scaled, 0.86f);
         if (jpg && jpg.length > 0) {
             [[NSFileManager defaultManager] createDirectoryAtPath:kHW18TodayPhotosDir withIntermediateDirectories:YES attributes:nil error:nil];
             NSString *filePath = [NSString stringWithFormat:@"%@/tv_%@_%ld.jpg", kHW18TodayPhotosDir, self.widgetId, (long)time(NULL)];
-            [jpg writeToFile:filePath atomically:YES];
-            [self.widgetDict setObject:filePath forKey:@"photoPath"];
-            [self commitAndReload:YES];
+            NSString *oldPath = [self.widgetDict objectForKey:@"photoPath"];
+            if (oldPath.length > 0) {
+                [[NSFileManager defaultManager] removeItemAtPath:oldPath error:nil];
+            }
+            if ([jpg writeToFile:filePath atomically:YES]) {
+                [self.widgetDict setObject:filePath forKey:@"photoPath"];
+                [self commitAndReload:YES];
+            }
         }
     }
     [picker dismissViewControllerAnimated:YES completion:nil];
