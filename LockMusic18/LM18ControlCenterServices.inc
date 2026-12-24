@@ -61,16 +61,30 @@ typedef NS_ENUM(NSInteger, LM18Control) {
 - (void)powerDown;
 @end
 
+@interface SBBrightnessController : NSObject
++ (id)sharedBrightnessController;
+- (void)_setBrightnessLevel:(float)level showHUD:(BOOL)showHUD;
+- (void)setBrightnessLevel:(float)level;
+@end
+
 @interface LM18ControlCenterServices : NSObject
 @property (nonatomic, strong) BBSettingsGateway *quietModeGateway;
 @property (nonatomic, assign) NSInteger quietModeState;
+@property (nonatomic, assign) CFTypeRef brightnessTransaction;
 - (void)prepare;
 - (NSInteger)stateForControl:(LM18Control)control;
 - (void)setState:(BOOL)enabled forControl:(LM18Control)control;
+- (float)currentSystemBrightness;
+- (void)setSystemBrightness:(float)level commit:(BOOL)commit;
+- (void)endBrightnessAdjustment;
 @end
 
 static Boolean (*LM18CellularDataEnabled)(void);
 static void (*LM18SetCellularDataEnabled)(Boolean enabled);
+static CFTypeRef (*LM18BKSBrightnessTransactionCreate)(CFAllocatorRef allocator);
+static void (*LM18BKSBrightnessSet)(float level, int unknown);
+static float (*LM18BKSBrightnessGetCurrent)(void);
+static void (*LM18GSSetBacklightLevel)(float level);
 
 static SBWiFiManager *LM18WiFiManager(void) {
     Class cls = NSClassFromString(@"SBWiFiManager");
@@ -101,8 +115,15 @@ static SBOrientationLockManager *LM18OrientationManager(void) {
 
 - (id)init {
     self = [super init];
-    if (self) self.quietModeState = -1;
+    if (self) {
+        self.quietModeState = -1;
+        self.brightnessTransaction = NULL;
+    }
     return self;
+}
+
+- (void)dealloc {
+    [self endBrightnessAdjustment];
 }
 
 - (void)prepare {
@@ -115,6 +136,16 @@ static SBOrientationLockManager *LM18OrientationManager(void) {
         void *symbols = telephony ? telephony : RTLD_DEFAULT;
         LM18CellularDataEnabled = (Boolean (*)(void))dlsym(symbols, "CTCellularDataPlanGetIsEnabled");
         LM18SetCellularDataEnabled = (void (*)(Boolean))dlsym(symbols, "CTCellularDataPlanSetIsEnabled");
+
+        void *bks = dlopen("/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", RTLD_LAZY);
+        void *bksSym = bks ? bks : RTLD_DEFAULT;
+        LM18BKSBrightnessTransactionCreate = (CFTypeRef (*)(CFAllocatorRef))dlsym(bksSym, "BKSDisplayBrightnessTransactionCreate");
+        LM18BKSBrightnessSet = (void (*)(float, int))dlsym(bksSym, "BKSDisplayBrightnessSet");
+        LM18BKSBrightnessGetCurrent = (float (*)(void))dlsym(bksSym, "BKSDisplayBrightnessGetCurrent");
+
+        void *gs = dlopen("/System/Library/PrivateFrameworks/GraphicsServices.framework/GraphicsServices", RTLD_LAZY);
+        void *gsSym = gs ? gs : RTLD_DEFAULT;
+        LM18GSSetBacklightLevel = (void (*)(float))dlsym(gsSym, "GSEventSetBacklightLevel");
     });
 
     if (self.quietModeGateway) return;
@@ -233,6 +264,53 @@ static SBOrientationLockManager *LM18OrientationManager(void) {
         }
         default:
             break;
+    }
+}
+
+- (float)currentSystemBrightness {
+    [self prepare];
+    float level = LM18BKSBrightnessGetCurrent ? LM18BKSBrightnessGetCurrent() : (float)[UIScreen mainScreen].brightness;
+    return MAX(0.0f, MIN(1.0f, level));
+}
+
+- (void)setSystemBrightness:(float)level commit:(BOOL)commit {
+    [self prepare];
+    float clamped = MAX(0.0f, MIN(1.0f, level));
+    if (LM18BKSBrightnessSet) {
+        if (!commit && !self.brightnessTransaction && LM18BKSBrightnessTransactionCreate) {
+            self.brightnessTransaction = LM18BKSBrightnessTransactionCreate(kCFAllocatorDefault);
+        }
+        // Pass 1 so BackBoard commits the user brightness permanently (survives lock/wake!)
+        LM18BKSBrightnessSet(clamped, 1);
+    } else {
+        Class sbBrightCls = NSClassFromString(@"SBBrightnessController");
+        SBBrightnessController *bc = [sbBrightCls respondsToSelector:@selector(sharedBrightnessController)]
+            ? [sbBrightCls sharedBrightnessController] : nil;
+        if ([bc respondsToSelector:@selector(_setBrightnessLevel:showHUD:)]) {
+            [bc _setBrightnessLevel:clamped showHUD:NO];
+        } else if ([bc respondsToSelector:@selector(setBrightnessLevel:)]) {
+            [bc setBrightnessLevel:clamped];
+        } else if (LM18GSSetBacklightLevel) {
+            LM18GSSetBacklightLevel(clamped);
+        } else {
+            [UIScreen mainScreen].brightness = clamped;
+        }
+    }
+    if (commit) {
+        CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberFloatType, &clamped);
+        if (num) {
+            CFPreferencesSetAppValue(CFSTR("SBBacklightLevel2"), num, CFSTR("com.apple.springboard"));
+            CFPreferencesAppSynchronize(CFSTR("com.apple.springboard"));
+            CFRelease(num);
+        }
+        [self endBrightnessAdjustment];
+    }
+}
+
+- (void)endBrightnessAdjustment {
+    if (self.brightnessTransaction) {
+        CFRelease(self.brightnessTransaction);
+        self.brightnessTransaction = NULL;
     }
 }
 

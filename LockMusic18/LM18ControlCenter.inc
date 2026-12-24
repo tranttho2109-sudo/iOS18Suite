@@ -522,16 +522,20 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
 - (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     [self updateValueWithTouch:touch];
     if (self.vertical) {
-        if (self.adjusting) [self sendValueChangeIfNeeded:YES];
+        BOOL wasAdjusting = self.adjusting;
+        if (wasAdjusting) [self sendValueChangeIfNeeded:YES];
         self.adjusting = NO;
+        if (wasAdjusting) [self sendActionsForControlEvents:UIControlEventEditingDidEnd];
         return;
     }
     [self sendActionsForControlEvents:UIControlEventEditingDidEnd];
 }
 
 - (void)cancelTrackingWithEvent:(UIEvent *)event {
-    if (self.vertical && self.adjusting) [self sendValueChangeIfNeeded:YES];
+    BOOL wasAdjusting = (self.vertical && self.adjusting);
+    if (wasAdjusting) [self sendValueChangeIfNeeded:YES];
     self.adjusting = NO;
+    if (wasAdjusting) [self sendActionsForControlEvents:UIControlEventEditingDidEnd];
     [super cancelTrackingWithEvent:event];
 }
 
@@ -848,6 +852,7 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
         self.brightness.accessibilityLabel = brightnessLabel;
         self.volume.accessibilityLabel = volumeLabel;
         [self.brightness addTarget:self action:@selector(onBrightness:) forControlEvents:UIControlEventValueChanged];
+        [self.brightness addTarget:self action:@selector(onBrightnessEnd:) forControlEvents:UIControlEventEditingDidEnd];
         [self.volume addTarget:self action:@selector(onVolume:) forControlEvents:UIControlEventValueChanged];
         [self.controls addSubview:self.brightness];
         [self.controls addSubview:self.volume];
@@ -922,6 +927,7 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
     self.brightness.accessibilityLabel = brightnessLabel;
     self.volume.accessibilityLabel = volumeLabel;
     [self.brightness addTarget:self action:@selector(onBrightness:) forControlEvents:UIControlEventValueChanged];
+    [self.brightness addTarget:self action:@selector(onBrightnessEnd:) forControlEvents:UIControlEventEditingDidEnd];
     [self.volume addTarget:self action:@selector(onVolume:) forControlEvents:UIControlEventValueChanged];
     [self.controls addSubview:self.brightness];
     [self.controls addSubview:self.volume];
@@ -1197,7 +1203,7 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
 
 - (void)refreshControls {
     for (UIButton *button in self.switchButtons) [self refreshSwitchButton:button];
-    if (!self.brightness.tracking) self.brightness.value = [UIScreen mainScreen].brightness;
+    if (!self.brightness.tracking) self.brightness.value = [self.services currentSystemBrightness];
     if (!self.volume.tracking) self.volume.value = [self.delegate cardCurrentSystemVolume:nil];
 }
 
@@ -1283,7 +1289,11 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
 }
 
 - (void)onBrightness:(LM18ControlSlider *)slider {
-    if (self.presentation == LM18ControlCenterOpen) [UIScreen mainScreen].brightness = slider.value;
+    if (self.presentation == LM18ControlCenterOpen) [self.services setSystemBrightness:(float)slider.value commit:NO];
+}
+
+- (void)onBrightnessEnd:(LM18ControlSlider *)slider {
+    [self.services setSystemBrightness:(float)slider.value commit:YES];
 }
 
 - (void)onVolume:(LM18ControlSlider *)slider {
@@ -1401,6 +1411,7 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
 }
 
 - (void)finishClosing {
+    [self.services endBrightnessAdjustment];
     [self.refreshTimer invalidate];
     self.refreshTimer = nil;
     gLM18ControlCenterVolumeHUDUntil = 0.0;
