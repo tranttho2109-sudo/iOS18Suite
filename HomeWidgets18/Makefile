@@ -8,6 +8,6 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = HomeWidgets18
 HomeWidgets18_FILES = Tweak.xm
 HomeWidgets18_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -I.
-HomeWidgets18_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore MediaPlayer
+HomeWidgets18_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore MediaPlayer Accelerate
 
 include $(THEOS_MAKE_PATH)/tweak.mk
