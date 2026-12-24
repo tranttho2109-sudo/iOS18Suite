@@ -3329,7 +3329,7 @@ foundCell:
 }
 
 - (CGPoint)originForIconAtIndex:(int)index {
-    if (HW18IsHomePageListView(self)) {
+    if (!gHW18InIconAtPoint && HW18IsHomePageListView(self)) {
         HW18Manager *mgr = HW18SharedManager();
         if (mgr.masterEnabled && index >= 0) {
             NSInteger page = [mgr pageIndexForPageView:self];
@@ -3362,7 +3362,7 @@ foundCell:
 }
 
 - (CGPoint)originForIcon:(id)icon {
-    if (HW18IsHomePageListView(self)) {
+    if (!gHW18InIconAtPoint && HW18IsHomePageListView(self)) {
         HW18Manager *mgr = HW18SharedManager();
         if (mgr.masterEnabled && icon) {
             SBIconListModel *m = [self respondsToSelector:@selector(model)] ? [self model] : nil;
