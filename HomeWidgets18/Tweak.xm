@@ -1302,6 +1302,7 @@ static UIImage *HW18MediaGlyph(int kind, CGFloat size, UIColor *col) {
 @property (nonatomic, assign) NSInteger col;
 @property (nonatomic, assign) NSInteger row;
 @property (nonatomic, assign) BOOL needsAutoPlace;
+@property (nonatomic, assign) BOOL soloRow;
 - (NSInteger)spanCols;
 - (NSInteger)spanRows;
 - (NSString *)displayLabel;
@@ -1340,6 +1341,7 @@ static UIImage *HW18MediaGlyph(int kind, CGFloat size, UIColor *col) {
     [d setObject:[NSNumber numberWithInteger:self.col] forKey:@"col"];
     [d setObject:[NSNumber numberWithInteger:self.row] forKey:@"row"];
     if (self.needsAutoPlace) [d setObject:[NSNumber numberWithBool:YES] forKey:@"needsAutoPlace"];
+    if (self.soloRow) [d setObject:[NSNumber numberWithBool:YES] forKey:@"soloRow"];
     if (self.photoPath.length > 0) [d setObject:self.photoPath forKey:@"photoPath"];
     return d;
 }
@@ -1367,6 +1369,8 @@ static UIImage *HW18MediaGlyph(int kind, CGFloat size, UIColor *col) {
     c.row = (rw && [rw respondsToSelector:@selector(integerValue)]) ? [rw integerValue] : 0;
     id ap = [dict objectForKey:@"needsAutoPlace"];
     c.needsAutoPlace = (ap && [ap respondsToSelector:@selector(boolValue)]) ? [ap boolValue] : NO;
+    id sr = [dict objectForKey:@"soloRow"];
+    c.soloRow = (sr && [sr respondsToSelector:@selector(boolValue)]) ? [sr boolValue] : NO;
 
     // Clamp cleanly to 4x4 grid bounds
     NSInteger maxC = 4 - [c spanCols];
@@ -3449,9 +3453,9 @@ foundCell:
         BOOL isSmall = [card.config.size isEqualToString:@"2x2"];
         if (isSmall) {
             card.frame = CGRectMake(pad, y, halfW, cardH);
-            if (i + 1 < self.cards.count) {
+            if (!card.config.soloRow && i + 1 < self.cards.count) {
                 HW18WidgetCardView *nextCard = [self.cards objectAtIndex:i + 1];
-                if ([nextCard.config.size isEqualToString:@"2x2"]) {
+                if ([nextCard.config.size isEqualToString:@"2x2"] && !nextCard.config.soloRow) {
                     nextCard.frame = CGRectMake(pad + halfW + gap, y, halfW, cardH);
                     i += 2;
                     y += cardH + gap;

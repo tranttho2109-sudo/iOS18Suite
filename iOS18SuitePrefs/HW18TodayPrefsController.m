@@ -185,7 +185,12 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
         } else if (indexPath.row == 2) {
             cell.textLabel.text = @"K\u00edch th\u01b0\u1edbc";
             NSString *sz = [self.widgetDict objectForKey:@"size"];
-            cell.detailTextLabel.text = [sz isEqualToString:@"2x2"] ? @"2\u00d72 (N\u1eeda h\u00e0ng)" : @"4\u00d72 (To\u00e0n h\u00e0ng)";
+            BOOL solo = [[self.widgetDict objectForKey:@"soloRow"] boolValue];
+            if ([sz isEqualToString:@"2x2"]) {
+                cell.detailTextLabel.text = solo ? @"2\u00d72 (1 m\u00ecnh 1 h\u00e0ng)" : @"2\u00d72 (Gh\u00e9p 2 \u00f4/h\u00e0ng)";
+            } else {
+                cell.detailTextLabel.text = @"4\u00d72 (To\u00e0n h\u00e0ng)";
+            }
         } else {
             cell.textLabel.text = @"Giao di\u1ec7n";
             cell.detailTextLabel.text = HW18TodayThemeName([self.widgetDict objectForKey:@"theme"]);
@@ -246,7 +251,9 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
                                                         delegate:self
                                                cancelButtonTitle:@"H\u1ee7y"
                                           destructiveButtonTitle:nil
-                                               otherButtonTitles:@"2\u00d72 (Vu\u00f4ng, x\u1ebfp 2 \u00f4/h\u00e0ng)", @"4\u00d72 (Ch\u1eef nh\u1eadt ngang)", nil];
+                                               otherButtonTitles:@"2\u00d72 (Gh\u00e9p 2 \u00f4/h\u00e0ng)",
+                                                                 @"2\u00d72 (1 m\u00ecnh 1 h\u00e0ng)",
+                                                                 @"4\u00d72 (Ch\u1eef nh\u1eadt ngang)", nil];
         as.tag = 102;
         [as showInView:self.view];
     } else if (indexPath.section == 0 && indexPath.row == 3) {
@@ -294,8 +301,16 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
             [self commitAndReload:YES];
         }
     } else if (actionSheet.tag == 102) {
-        if (buttonIndex == 0) [self.widgetDict setObject:@"2x2" forKey:@"size"];
-        else if (buttonIndex == 1) [self.widgetDict setObject:@"4x2" forKey:@"size"];
+        if (buttonIndex == 0) {
+            [self.widgetDict setObject:@"2x2" forKey:@"size"];
+            [self.widgetDict setObject:[NSNumber numberWithBool:NO] forKey:@"soloRow"];
+        } else if (buttonIndex == 1) {
+            [self.widgetDict setObject:@"2x2" forKey:@"size"];
+            [self.widgetDict setObject:[NSNumber numberWithBool:YES] forKey:@"soloRow"];
+        } else if (buttonIndex == 2) {
+            [self.widgetDict setObject:@"4x2" forKey:@"size"];
+            [self.widgetDict setObject:[NSNumber numberWithBool:NO] forKey:@"soloRow"];
+        }
         [self commitAndReload:YES];
     } else if (actionSheet.tag == 103) {
         NSArray *themes = [NSArray arrayWithObjects:@"auto", @"light", @"dark", nil];
@@ -411,11 +426,15 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
     NSString *sz = [w objectForKey:@"size"];
     NSString *th = [w objectForKey:@"theme"];
     BOOL en = [[w objectForKey:@"enabled"] boolValue];
+    BOOL solo = [[w objectForKey:@"soloRow"] boolValue];
+    NSString *szLabel = [sz isEqualToString:@"2x2"]
+        ? (solo ? @"2\u00d72 (1 m\u00ecnh)" : @"2\u00d72")
+        : @"4\u00d72";
 
     cell.textLabel.text = [NSString stringWithFormat:@"%ld. %@", (long)(indexPath.row + 1), HW18TodayTypeName(tp)];
     cell.textLabel.textColor = en ? [UIColor blackColor] : [UIColor grayColor];
     cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ \u00b7 %@ \u00b7 %@",
-                                 [sz isEqualToString:@"2x2"] ? @"2\u00d72" : @"4\u00d72",
+                                 szLabel,
                                  HW18TodayThemeName(th),
                                  en ? @"\u0110ang b\u1eadt" : @"\u0110ang t\u1eaft"];
     return cell;
