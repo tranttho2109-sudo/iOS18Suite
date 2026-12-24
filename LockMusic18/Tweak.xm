@@ -517,7 +517,261 @@ static BOOL LM18ExtractFromCityObj(LM18WeatherCity *city, NSString **outTemp, NS
     return YES;
 }
 
+static int LM18YahooCodeFromWMO(int wmo, BOOL isNight) {
+    if (wmo == 0) return isNight ? 31 : 32;
+    if (wmo == 1 || wmo == 2) return isNight ? 29 : 30;
+    if (wmo == 3) return 26;
+    if (wmo == 45 || wmo == 48) return 20;
+    if (wmo >= 51 && wmo <= 57) return 9;
+    if (wmo == 61 || wmo == 66) return 11;
+    if (wmo == 63 || wmo == 65 || wmo == 67) return 12;
+    if ((wmo >= 71 && wmo <= 77) || wmo == 85 || wmo == 86) return 16;
+    if (wmo >= 80 && wmo <= 82) return 40;
+    if (wmo >= 95 && wmo <= 99) return 4;
+    return isNight ? 29 : 30;
+}
+
+static NSInteger LM18ParseIsoHHMM(NSString *iso) {
+    if (![iso isKindOfClass:[NSString class]] || iso.length < 16) return -1;
+    NSInteger hh = [[iso substringWithRange:NSMakeRange(11, 2)] integerValue];
+    NSInteger mm = [[iso substringWithRange:NSMakeRange(14, 2)] integerValue];
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return -1;
+    return hh * 100 + mm;
+}
+
+static BOOL gLM18OpenMeteoInFlight = NO;
+static CFAbsoluteTime gLM18OpenMeteoLastTry = 0.0;
+
+static void LM18RefreshOpenMeteoSharedCacheIfNeeded(NSDictionary *existing) {
+    NSTimeInterval nowEpoch = [[NSDate date] timeIntervalSince1970];
+    double updatedAt = ([existing isKindOfClass:[NSDictionary class]] && [[existing objectForKey:@"updatedAt"] isKindOfClass:[NSNumber class]])
+        ? [[existing objectForKey:@"updatedAt"] doubleValue] : 0.0;
+    if (existing && (nowEpoch - updatedAt) < 900.0) return;
+    CFAbsoluteTime monoNow = CFAbsoluteTimeGetCurrent();
+    if (gLM18OpenMeteoInFlight || (monoNow - gLM18OpenMeteoLastTry) < 60.0) return;
+    gLM18OpenMeteoInFlight = YES;
+    gLM18OpenMeteoLastTry = monoNow;
+
+    double lat = 21.0285;
+    double lon = 105.8542;
+    NSString *cityName = LM18IsVietnamese() ? @"H\u00e0 N\u1ed9i" : @"Hanoi";
+    BOOL isLocal = NO;
+    BOOL useCelsius = YES;
+    if ([existing isKindOfClass:[NSDictionary class]]) {
+        NSNumber *laN = [existing objectForKey:@"lat"];
+        NSNumber *loN = [existing objectForKey:@"lon"];
+        if ([laN isKindOfClass:[NSNumber class]] && [loN isKindOfClass:[NSNumber class]]) {
+            double la = [laN doubleValue], lo = [loN doubleValue];
+            if (fabs(la) > 0.01 || fabs(lo) > 0.01) { lat = la; lon = lo; }
+        }
+        NSString *cn = [existing objectForKey:@"cityName"];
+        if ([cn isKindOfClass:[NSString class]] && cn.length > 0) cityName = [cn copy];
+        id locObj = [existing objectForKey:@"isLocal"];
+        if ([locObj respondsToSelector:@selector(boolValue)]) isLocal = [locObj boolValue];
+        id celObj = [existing objectForKey:@"useCelsius"];
+        if ([celObj respondsToSelector:@selector(boolValue)]) useCelsius = [celObj boolValue];
+    }
+
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_BACKGROUND, 0), ^{
+        NSString *urlStr = [NSString stringWithFormat:
+            @"http://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
+            @"&current=temperature_2m,weather_code,is_day"
+            @"&hourly=temperature_2m,weather_code,is_day"
+            @"&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset"
+            @"&forecast_days=2&timezone=auto", lat, lon];
+        NSURL *url = [NSURL URLWithString:urlStr];
+        NSDictionary *payload = nil;
+        if (url) {
+            NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
+                                                               cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                           timeoutInterval:8.0];
+            NSData *data = [NSURLConnection sendSynchronousRequest:req returningResponse:nil error:nil];
+            if (data && data.length > 30) {
+                id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                if ([json isKindOfClass:[NSDictionary class]]) {
+                    NSDictionary *root = (NSDictionary *)json;
+                    NSDictionary *cur = [root objectForKey:@"current"];
+                    if ([cur isKindOfClass:[NSDictionary class]]) {
+                        NSNumber *tN = [cur objectForKey:@"temperature_2m"];
+                        NSNumber *wN = [cur objectForKey:@"weather_code"];
+                        NSNumber *dN = [cur objectForKey:@"is_day"];
+                        if ([tN isKindOfClass:[NSNumber class]]) {
+                            NSInteger tempC = (NSInteger)lround([tN doubleValue]);
+                            BOOL isNight = ([dN isKindOfClass:[NSNumber class]] && [dN integerValue] == 0);
+                            int curWmo = [wN isKindOfClass:[NSNumber class]] ? [wN intValue] : 2;
+                            int condCode = LM18YahooCodeFromWMO(curWmo, isNight);
+                            NSInteger highC = tempC + 3;
+                            NSInteger lowC = tempC - 3;
+                            NSInteger srHHMM = 615;
+                            NSInteger ssHHMM = 1800;
+
+                            NSDictionary *daily = [root objectForKey:@"daily"];
+                            if ([daily isKindOfClass:[NSDictionary class]]) {
+                                NSArray *maxs = [daily objectForKey:@"temperature_2m_max"];
+                                NSArray *mins = [daily objectForKey:@"temperature_2m_min"];
+                                NSArray *srs  = [daily objectForKey:@"sunrise"];
+                                NSArray *sss  = [daily objectForKey:@"sunset"];
+                                if ([maxs isKindOfClass:[NSArray class]] && maxs.count > 0 && [[maxs objectAtIndex:0] isKindOfClass:[NSNumber class]]) {
+                                    highC = MAX(tempC, (NSInteger)lround([[maxs objectAtIndex:0] doubleValue]));
+                                }
+                                if ([mins isKindOfClass:[NSArray class]] && mins.count > 0 && [[mins objectAtIndex:0] isKindOfClass:[NSNumber class]]) {
+                                    lowC = MIN(tempC, (NSInteger)lround([[mins objectAtIndex:0] doubleValue]));
+                                }
+                                if ([srs isKindOfClass:[NSArray class]] && srs.count > 0) {
+                                    NSInteger sr = LM18ParseIsoHHMM([srs objectAtIndex:0]);
+                                    if (sr >= 0) srHHMM = sr;
+                                }
+                                if ([sss isKindOfClass:[NSArray class]] && sss.count > 0) {
+                                    NSInteger ss = LM18ParseIsoHHMM([sss objectAtIndex:0]);
+                                    if (ss >= 0) ssHHMM = ss;
+                                }
+                            }
+
+                            NSMutableArray *slotsOut = [NSMutableArray array];
+                            NSDictionary *hourly = [root objectForKey:@"hourly"];
+                            if ([hourly isKindOfClass:[NSDictionary class]]) {
+                                NSArray *hTimes = [hourly objectForKey:@"time"];
+                                NSArray *hTemps = [hourly objectForKey:@"temperature_2m"];
+                                NSArray *hCodes = [hourly objectForKey:@"weather_code"];
+                                NSArray *hDays  = [hourly objectForKey:@"is_day"];
+                                if ([hTimes isKindOfClass:[NSArray class]] && [hTemps isKindOfClass:[NSArray class]]) {
+                                    NSString *curIso = [[cur objectForKey:@"time"] isKindOfClass:[NSString class]] ? [cur objectForKey:@"time"] : nil;
+                                    NSUInteger startIdx = 0;
+                                    NSInteger curH = 12;
+                                    NSInteger curMin = 720;
+                                    if (curIso && curIso.length >= 16) {
+                                        NSString *pfx = [curIso substringToIndex:13];
+                                        curH = [[curIso substringWithRange:NSMakeRange(11, 2)] integerValue];
+                                        curMin = curH * 60 + [[curIso substringWithRange:NSMakeRange(14, 2)] integerValue];
+                                        for (NSUInteger i = 0; i < hTimes.count; i++) {
+                                            NSString *ts = [hTimes objectAtIndex:i];
+                                            if ([ts isKindOfClass:[NSString class]] && [ts hasPrefix:pfx]) { startIdx = i; break; }
+                                        }
+                                    }
+                                    NSInteger srH = srHHMM / 100, ssH = ssHHMM / 100;
+                                    NSInteger srMin = srH * 60 + (srHHMM % 100);
+                                    NSInteger ssMin = ssH * 60 + (ssHHMM % 100);
+                                    BOOL insSR = NO, insSS = NO;
+                                    NSInteger prevH = curH;
+                                    NSUInteger totalH = MIN(hTimes.count, hTemps.count);
+                                    for (NSUInteger step = 1; step <= 8 && (startIdx + step) < totalH && slotsOut.count < 6; step++) {
+                                        NSUInteger idx = startIdx + step;
+                                        NSString *ts = [hTimes objectAtIndex:idx];
+                                        NSInteger hh = (curH + (NSInteger)step) % 24;
+                                        if ([ts isKindOfClass:[NSString class]] && ts.length >= 13) {
+                                            hh = [[ts substringWithRange:NSMakeRange(11, 2)] integerValue];
+                                        }
+                                        if (!insSS && prevH == ssH && (step > 1 || ssMin > curMin) && slotsOut.count < 6) {
+                                            insSS = YES;
+                                            NSString *ssLbl = [NSString stringWithFormat:@"%02ld:%02ld", (long)(ssHHMM / 100), (long)(ssHHMM % 100)];
+                                            [slotsOut addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                                                [NSNumber numberWithInteger:-1], @"hour24",
+                                                ssLbl, @"label",
+                                                [NSNumber numberWithInteger:tempC], @"tempC",
+                                                [NSNumber numberWithInt:condCode], @"condCode",
+                                                [NSNumber numberWithBool:NO], @"isSunrise",
+                                                [NSNumber numberWithBool:YES], @"isSunset",
+                                                nil]];
+                                            if (slotsOut.count >= 6) break;
+                                        }
+                                        if (!insSR && prevH == srH && (step > 1 || srMin > curMin) && slotsOut.count < 6) {
+                                            insSR = YES;
+                                            NSString *srLbl = [NSString stringWithFormat:@"%02ld:%02ld", (long)(srHHMM / 100), (long)(srHHMM % 100)];
+                                            [slotsOut addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                                                [NSNumber numberWithInteger:-1], @"hour24",
+                                                srLbl, @"label",
+                                                [NSNumber numberWithInteger:tempC], @"tempC",
+                                                [NSNumber numberWithInt:condCode], @"condCode",
+                                                [NSNumber numberWithBool:YES], @"isSunrise",
+                                                [NSNumber numberWithBool:NO], @"isSunset",
+                                                nil]];
+                                            if (slotsOut.count >= 6) break;
+                                        }
+                                        NSNumber *htN = [hTemps objectAtIndex:idx];
+                                        NSInteger htC = [htN isKindOfClass:[NSNumber class]] ? (NSInteger)lround([htN doubleValue]) : tempC;
+                                        BOOL hNight = ([hDays isKindOfClass:[NSArray class]] && idx < hDays.count && [[hDays objectAtIndex:idx] isKindOfClass:[NSNumber class]])
+                                            ? ([[hDays objectAtIndex:idx] integerValue] == 0) : isNight;
+                                        int hwmo = ([hCodes isKindOfClass:[NSArray class]] && idx < hCodes.count && [[hCodes objectAtIndex:idx] isKindOfClass:[NSNumber class]])
+                                            ? [[hCodes objectAtIndex:idx] intValue] : curWmo;
+                                        [slotsOut addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                                            [NSNumber numberWithInteger:hh], @"hour24",
+                                            [NSString stringWithFormat:@"%02ld", (long)hh], @"label",
+                                            [NSNumber numberWithInteger:htC], @"tempC",
+                                            [NSNumber numberWithInt:LM18YahooCodeFromWMO(hwmo, hNight)], @"condCode",
+                                            [NSNumber numberWithBool:NO], @"isSunrise",
+                                            [NSNumber numberWithBool:NO], @"isSunset",
+                                            nil]];
+                                        prevH = hh;
+                                    }
+                                }
+                            }
+
+                            payload = [NSDictionary dictionaryWithObjectsAndKeys:
+                                cityName, @"cityName",
+                                [NSNumber numberWithBool:isLocal], @"isLocal",
+                                [NSNumber numberWithDouble:lat], @"lat",
+                                [NSNumber numberWithDouble:lon], @"lon",
+                                [NSNumber numberWithBool:useCelsius], @"useCelsius",
+                                [NSNumber numberWithInteger:tempC], @"tempC",
+                                [NSNumber numberWithInteger:highC], @"highC",
+                                [NSNumber numberWithInteger:lowC], @"lowC",
+                                [NSNumber numberWithInt:condCode], @"condCode",
+                                [NSNumber numberWithBool:isNight], @"isNight",
+                                [NSNumber numberWithInteger:srHHMM], @"sunriseHHMM",
+                                [NSNumber numberWithInteger:ssHHMM], @"sunsetHHMM",
+                                [NSNumber numberWithDouble:[[NSDate date] timeIntervalSince1970]], @"updatedAt",
+                                slotsOut, @"hourlySlots",
+                                nil];
+                        }
+                    }
+                }
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            gLM18OpenMeteoInFlight = NO;
+            if (payload) {
+                [payload writeToFile:@"/var/mobile/Library/Preferences/com.solidglass.weather18.live.plist" atomically:YES];
+                CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                                     CFSTR("com.solidglass.weather18.updated"),
+                                                     NULL, NULL, true);
+            }
+        });
+    });
+}
+
 static BOOL LM18ReadWeatherData(NSString **outTemp, NSString **outHigh, NSString **outLow, int *outCondCode) {
+    // 0. Priority 1: Shared Weather18 Open-Meteo live cache (100% synced with Weather18 app, works without Weather & Stocks!)
+    NSDictionary *w18 = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.solidglass.weather18.live.plist"];
+    LM18RefreshOpenMeteoSharedCacheIfNeeded(w18);
+    if ([w18 isKindOfClass:[NSDictionary class]]) {
+        NSNumber *tN = [w18 objectForKey:@"tempC"];
+        if ([tN isKindOfClass:[NSNumber class]]) {
+            BOOL useC = YES;
+            id cObj = [w18 objectForKey:@"useCelsius"];
+            if ([cObj respondsToSelector:@selector(boolValue)]) useC = [cObj boolValue];
+            NSInteger tVal = [tN integerValue];
+            if (!useC) tVal = (NSInteger)lround((double)tVal * 9.0 / 5.0 + 32.0);
+            if (outTemp) *outTemp = [NSString stringWithFormat:@"%ld\u00b0", (long)tVal];
+
+            NSNumber *ccN = [w18 objectForKey:@"condCode"];
+            if (outCondCode) *outCondCode = [ccN isKindOfClass:[NSNumber class]] ? [ccN intValue] : 30;
+
+            NSNumber *hiN = [w18 objectForKey:@"highC"];
+            NSNumber *loN = [w18 objectForKey:@"lowC"];
+            if ([hiN isKindOfClass:[NSNumber class]] && [loN isKindOfClass:[NSNumber class]]) {
+                NSInteger hVal = [hiN integerValue];
+                NSInteger lVal = [loN integerValue];
+                if (!useC) {
+                    hVal = (NSInteger)lround((double)hVal * 9.0 / 5.0 + 32.0);
+                    lVal = (NSInteger)lround((double)lVal * 9.0 / 5.0 + 32.0);
+                }
+                if (outHigh) *outHigh = [NSString stringWithFormat:@"%ld\u00b0", (long)hVal];
+                if (outLow)  *outLow  = [NSString stringWithFormat:@"%ld\u00b0", (long)lVal];
+            }
+            return YES;
+        }
+    }
+
     static BOOL triedDlopen = NO;
     if (!triedDlopen) {
         triedDlopen = YES;
@@ -1831,6 +2085,17 @@ static NSString *LM18LoadCustomClockFontName(void) {
 - (void)applyThemeColors;
 @end
 
+static __weak LM18WidgetsRowView *gLM18ActiveWidgetsRow = nil;
+
+static void LM18Weather18UpdatedCallback(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        LM18WidgetsRowView *row = gLM18ActiveWidgetsRow;
+        if (row) {
+            [row refreshWidgets];
+        }
+    });
+}
+
 @implementation LM18WidgetsRowView
 
 - (id)initWithFrame:(CGRect)frame {
@@ -2077,6 +2342,7 @@ static NSString *LM18LoadCustomClockFontName(void) {
     }
     [self updateBatteryBarFill];
 
+    gLM18ActiveWidgetsRow = self;
     NSCalendar *cal = [NSCalendar currentCalendar];
     NSDateComponents *c = [cal components:(NSWeekdayCalendarUnit | NSDayCalendarUnit | NSMonthCalendarUnit) fromDate:[NSDate date]];
     NSArray *shortDays = LM18IsVietnamese()
@@ -9325,6 +9591,12 @@ static BOOL IOS18SuiteModuleEnabled(NSString *key) {
                                         NULL,
                                         LM18TestReboundCallback,
                                         CFSTR("com.solidglass.ios18suite/testRebound"),
+                                        NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                        NULL,
+                                        LM18Weather18UpdatedCallback,
+                                        CFSTR("com.solidglass.weather18.updated"),
                                         NULL,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
     } else if ([bundleID isEqualToString:@"com.apple.mobiletimer"]) {
