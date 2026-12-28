@@ -1807,11 +1807,19 @@ static UIImage *LM18DrawChevronDownIcon(void) {
     if (clamped == _progress) return;
     if (clamped > 0.0f && clamped < 1.0f && fabsf(_progress - clamped) < 0.002f) return;
     _progress = clamped;
-    self.backdropImage.alpha = _progress;
-    self.controls.alpha = _progress;
-    CGFloat shift = self.bottomEdgeMode ? 48.0f : -36.0f;
-    CGFloat ty = (_progress >= 1.0f) ? 0.0f : (1.0f - _progress) * shift;
-    self.controls.transform = CGAffineTransformMakeTranslation(0.0f, ty);
+    if (self.bottomEdgeMode) {
+        CGFloat activeH = self.rotContainer ? self.rotContainer.bounds.size.height : self.window.bounds.size.height;
+        if (activeH < 100.0f) activeH = [UIScreen mainScreen].bounds.size.height;
+        self.backdropImage.alpha = MIN(1.0f, _progress * 1.45f);
+        self.controls.alpha = 1.0f;
+        CGFloat ty = (_progress >= 1.0f) ? 0.0f : (1.0f - _progress) * activeH;
+        self.controls.transform = CGAffineTransformMakeTranslation(0.0f, ty);
+    } else {
+        self.backdropImage.alpha = _progress;
+        self.controls.alpha = _progress;
+        CGFloat ty = (_progress >= 1.0f) ? 0.0f : -(1.0f - _progress) * 36.0f;
+        self.controls.transform = CGAffineTransformMakeTranslation(0.0f, ty);
+    }
 }
 
 - (void)beginRevealPresentationIfNeeded {
@@ -1842,8 +1850,13 @@ static UIImage *LM18DrawChevronDownIcon(void) {
     _progress = 0.0f;
     self.lastTrackTime = CACurrentMediaTime();
     self.backdropImage.alpha = 0.0f;
-    self.controls.alpha = 0.0f;
-    self.controls.transform = CGAffineTransformMakeTranslation(0.0f, self.bottomEdgeMode ? 48.0f : -36.0f);
+    self.controls.alpha = self.bottomEdgeMode ? 1.0f : 0.0f;
+    CGFloat startShift = -36.0f;
+    if (self.bottomEdgeMode) {
+        CGFloat activeH = self.rotContainer ? self.rotContainer.bounds.size.height : self.window.bounds.size.height;
+        startShift = (activeH >= 100.0f) ? activeH : [UIScreen mainScreen].bounds.size.height;
+    }
+    self.controls.transform = CGAffineTransformMakeTranslation(0.0f, startShift);
     [self setControlsRasterized:YES];
     if (self.bottomEdgeWindow) self.bottomEdgeWindow.hidden = YES;
     self.window.hidden = NO;
@@ -1856,6 +1869,12 @@ static UIImage *LM18DrawChevronDownIcon(void) {
     }
     if (self.presentation == LM18ControlCenterRevealing) {
         CGFloat activeH = self.rotContainer ? self.rotContainer.bounds.size.height : self.window.bounds.size.height;
+        if (self.bottomEdgeMode) {
+            // Direct 1:1 bottom-up drawer tracking right under the user's finger (like iPhone 8 / SE!)
+            CGFloat rawTarget = MAX(0.0f, MIN(1.0f, distance / MAX(1.0f, activeH * 0.80f)));
+            self.progress = rawTarget;
+            return;
+        }
         CGFloat rawTarget = MAX(0.0f, MIN(1.0f, distance / MAX(1.0f, activeH * 0.62f)));
         CFTimeInterval now = CACurrentMediaTime();
         CFTimeInterval dt = now - self.lastTrackTime;
@@ -1919,8 +1938,13 @@ static UIImage *LM18DrawChevronDownIcon(void) {
     self.backdropImage.image = nil;
     self.controls.userInteractionEnabled = NO;
     self.backdropImage.alpha = 0.0f;
-    self.controls.alpha = 0.0f;
-    self.controls.transform = CGAffineTransformMakeTranslation(0.0f, self.bottomEdgeMode ? 48.0f : -36.0f);
+    self.controls.alpha = self.bottomEdgeMode ? 1.0f : 0.0f;
+    CGFloat resetShift = -36.0f;
+    if (self.bottomEdgeMode) {
+        CGFloat activeH = self.rotContainer ? self.rotContainer.bounds.size.height : self.window.bounds.size.height;
+        resetShift = (activeH >= 100.0f) ? activeH : [UIScreen mainScreen].bounds.size.height;
+    }
+    self.controls.transform = CGAffineTransformMakeTranslation(0.0f, resetShift);
     self.presentation = LM18ControlCenterHidden;
     _progress = 0.0f;
     [self updateBottomEdgeGrabber];
@@ -1959,10 +1983,26 @@ static UIImage *LM18DrawChevronDownIcon(void) {
         return;
     }
     [self setControlsRasterized:YES];
-    NSTimeInterval duration = open ? (0.24 + 0.18 * remaining) : (0.20 + 0.14 * remaining);
-    LM18SmoothAnimate(duration, ^{
-        self.progress = target;
-    }, complete);
+    if (self.bottomEdgeMode) {
+        NSTimeInterval duration = open ? (0.24 + 0.14 * remaining) : (0.18 + 0.12 * remaining);
+        CAMediaTimingFunction *curve = open
+            ? [CAMediaTimingFunction functionWithControlPoints:0.16f :1.0f :0.30f :1.0f]
+            : [CAMediaTimingFunction functionWithControlPoints:0.30f :0.0f :0.24f :1.0f];
+        [CATransaction begin];
+        [CATransaction setAnimationTimingFunction:curve];
+        [UIView animateWithDuration:duration
+                              delay:0.0
+                            options:(UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction)
+                         animations:^{
+            self.progress = target;
+        } completion:complete];
+        [CATransaction commit];
+    } else {
+        NSTimeInterval duration = open ? (0.24 + 0.18 * remaining) : (0.20 + 0.14 * remaining);
+        LM18SmoothAnimate(duration, ^{
+            self.progress = target;
+        }, complete);
+    }
 }
 
 - (void)openAnimated {
@@ -2044,18 +2084,22 @@ static UIImage *LM18DrawChevronDownIcon(void) {
     UIView *coordView = self.rotContainer ? self.rotContainer : self.window;
     CGFloat height = coordView.bounds.size.height;
     CGFloat offset = [pan translationInView:coordView].y;
-    CGFloat signedOffset = self.bottomEdgeMode ? -offset : offset;
-    CGFloat rawTarget = MAX(0.0f, MIN(1.0f, 1.0f + signedOffset / MAX(1.0f, height * 0.62f)));
-    CFTimeInterval now = CACurrentMediaTime();
-    CFTimeInterval dt = now - self.lastTrackTime;
-    self.lastTrackTime = now;
-    if (dt < 0.001) dt = 0.016;
-    if (dt > 0.05) dt = 0.05;
-    CGFloat maxStep = (CGFloat)(dt * 2.4);
-    CGFloat next = self.progress;
-    if (rawTarget < next) next = MAX(rawTarget, next - maxStep);
-    else next = MIN(rawTarget, next + maxStep * 1.4f);
-    self.progress = next;
+    if (self.bottomEdgeMode) {
+        CGFloat rawTarget = MAX(0.0f, MIN(1.0f, 1.0f - offset / MAX(1.0f, height * 0.80f)));
+        self.progress = rawTarget;
+    } else {
+        CGFloat rawTarget = MAX(0.0f, MIN(1.0f, 1.0f + offset / MAX(1.0f, height * 0.62f)));
+        CFTimeInterval now = CACurrentMediaTime();
+        CFTimeInterval dt = now - self.lastTrackTime;
+        self.lastTrackTime = now;
+        if (dt < 0.001) dt = 0.016;
+        if (dt > 0.05) dt = 0.05;
+        CGFloat maxStep = (CGFloat)(dt * 2.4);
+        CGFloat next = self.progress;
+        if (rawTarget < next) next = MAX(rawTarget, next - maxStep);
+        else next = MIN(rawTarget, next + maxStep * 1.4f);
+        self.progress = next;
+    }
     if (pan.state == UIGestureRecognizerStateEnded) {
         CGFloat velocity = [pan velocityInView:coordView].y;
         CGFloat closeDist = self.bottomEdgeMode ? offset : -offset;

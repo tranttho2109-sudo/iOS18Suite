@@ -99,6 +99,10 @@ static CFStringRef const kS6NotifyAppSnapReady      = CFSTR("com.solidglass.swit
 - (void)applicationDidFinishLaunching:(id)application;
 @end
 
+@interface SBWallpaperView : UIImageView
+- (id)initWithOrientation:(int)orientation variant:(int)variant;
+@end
+
 typedef CFTypeRef (*S6CreateScreenUIImageFunc)(void);
 typedef void (*S6TerminateAppFunc)(NSString *bundleID, int reason, BOOL report, NSString *description);
 
@@ -640,6 +644,17 @@ static UIImage *S6BlurredImageFromImage(UIImage *sourceImg, CGSize targetSize) {
     return result;
 }
 
+static UIImage *S6HomeWallpaperImage(void) {
+    Class cls = NSClassFromString(@"SBWallpaperView");
+    if (cls && [cls instancesRespondToSelector:@selector(initWithOrientation:variant:)]) {
+        SBWallpaperView *home = [[cls alloc] initWithOrientation:UIImageOrientationUp variant:1];
+        if (home && home.image) return home.image;
+        SBWallpaperView *lock = [[cls alloc] initWithOrientation:UIImageOrientationUp variant:0];
+        if (lock && lock.image) return lock.image;
+    }
+    return nil;
+}
+
 static UIImage *S6BlurredSpringBoardBackdrop(void) {
     UIView *sourceView = nil;
     Class icCls = NSClassFromString(@"SBIconController");
@@ -1053,6 +1068,7 @@ static void S6PlayHomeReturnZoomAnimation(void) {
    blurredBackdrop:(UIImage *)backdrop;
 - (void)presentAnimated:(BOOL)animated fromScaleCard:(UIView *)transitionCard;
 - (void)dismissToHome:(BOOL)goHome animated:(BOOL)animated completion:(void (^)(void))completion;
+- (void)updateSnapshot:(UIImage *)snapshot forBundleID:(NSString *)bundleID;
 @end
 
 @implementation S6SwitcherView
@@ -1230,14 +1246,77 @@ static void S6PlayHomeReturnZoomAnimation(void) {
         self.alpha = 1.0f;
         return;
     }
-    CGFloat slideX = -floorf((float)(self.bounds.size.width * 0.86f));
+    CGFloat w = self.bounds.size.width;
+    BOOL openedFromApp = (self.initialFrontBundleID.length > 0 && self.cardViews.count > 0);
+
     self.backdropImageView.alpha = 0.0f;
     self.backdropVeilView.alpha = 0.0f;
     self.cardsScrollView.alpha = 1.0f;
+    self.emptyLabel.alpha = 0.0f;
+
+    if (openedFromApp) {
+        // Authentic iOS in-app double-tap Home animation:
+        // Current app shrinks smoothly from fullscreen into its card while previous cards slide in from the left!
+        S6CardView *frontCard = nil;
+        for (S6CardView *c in self.cardViews) {
+            if ([c.bundleID isEqualToString:self.initialFrontBundleID]) {
+                frontCard = c;
+                break;
+            }
+        }
+        if (!frontCard) frontCard = [self.cardViews lastObject];
+
+        CGFloat fullScale = (self.cardWidth > 1.0f) ? (w / self.cardWidth) : 1.55f;
+        if (fullScale < 1.20f) fullScale = 1.20f;
+        if (fullScale > 1.80f) fullScale = 1.80f;
+
+        NSMutableArray *sideCards = [NSMutableArray array];
+        NSMutableArray *sideTargets = [NSMutableArray array];
+        for (S6CardView *c in self.cardViews) {
+            if (c == frontCard || c.hidden) continue;
+            CGAffineTransform targetT = c.transform;
+            [sideCards addObject:c];
+            [sideTargets addObject:[NSValue valueWithCGAffineTransform:targetT]];
+            c.transform = CGAffineTransformConcat(targetT, CGAffineTransformMakeTranslation(-w * 0.65f, 0.0f));
+        }
+
+        [self.cardsScrollView bringSubviewToFront:frontCard];
+        frontCard.transform = CGAffineTransformConcat(
+            CGAffineTransformMakeScale(fullScale, fullScale),
+            CGAffineTransformMakeTranslation(0.0f, -14.0f));
+
+        [UIView animateWithDuration:0.24
+                              delay:0.0
+                            options:(UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState)
+                         animations:^{
+            self.backdropImageView.alpha = 1.0f;
+            self.backdropVeilView.alpha = 1.0f;
+            self.emptyLabel.alpha = 1.0f;
+            if (transitionCard) {
+                transitionCard.alpha = 0.0f;
+            }
+        } completion:^(BOOL finished) {
+            if (transitionCard) {
+                [transitionCard removeFromSuperview];
+            }
+        }];
+
+        S6SwitcherSlideAnimate(0.38, NO, ^{
+            frontCard.transform = CGAffineTransformIdentity;
+            for (NSUInteger i = 0; i < sideCards.count; i++) {
+                S6CardView *sc = [sideCards objectAtIndex:i];
+                CGAffineTransform tt = [[sideTargets objectAtIndex:i] CGAffineTransformValue];
+                sc.transform = tt;
+            }
+        }, nil);
+        return;
+    }
+
+    // Opened from Home Screen: cards glide smoothly in from the left edge!
+    CGFloat slideX = -floorf((float)(w * 0.86f));
     self.cardsScrollView.transform = CGAffineTransformConcat(
         CGAffineTransformMakeScale(0.96f, 0.96f),
         CGAffineTransformMakeTranslation(slideX, 0.0f));
-    self.emptyLabel.alpha = 0.0f;
 
     [UIView animateWithDuration:0.24
                           delay:0.0
@@ -1310,6 +1389,16 @@ static void S6PlayHomeReturnZoomAnimation(void) {
     });
 }
 
+- (void)updateSnapshot:(UIImage *)snapshot forBundleID:(NSString *)bundleID {
+    if (!snapshot || bundleID.length == 0) return;
+    for (S6CardView *card in self.cardViews) {
+        if ([card.bundleID isEqualToString:bundleID] && !card.isBeingKilled) {
+            [card applySnapshotImage:snapshot animated:YES];
+            break;
+        }
+    }
+}
+
 #pragma mark - Gestures & UIScrollViewDelegate
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
@@ -1366,14 +1455,24 @@ static void S6PlayHomeReturnZoomAnimation(void) {
         S6ActivateApplication(targetApp);
     }
 
-    // Zoom selected card smoothly toward full screen
-    S6FluidAnimate(0.20, ^{
-        card.transform = CGAffineTransformMakeScale(1.36f, 1.36f);
+    // Zoom selected card smoothly toward full screen while neighboring cards slide back left
+    CGFloat w = self.bounds.size.width;
+    CGFloat fullScale = (self.cardWidth > 1.0f) ? (w / self.cardWidth) : 1.55f;
+    if (fullScale < 1.25f) fullScale = 1.25f;
+    if (fullScale > 1.80f) fullScale = 1.80f;
+    [self.cardsScrollView bringSubviewToFront:card];
+    S6SwitcherSlideAnimate(0.26, NO, ^{
+        card.transform = CGAffineTransformConcat(
+            CGAffineTransformMakeScale(fullScale, fullScale),
+            CGAffineTransformMakeTranslation(0.0f, -14.0f));
         card.alpha = 0.0f;
         self.backdropImageView.alpha = 0.0f;
         self.backdropVeilView.alpha = 0.0f;
         for (S6CardView *other in self.cardViews) {
-            if (other != card) other.alpha = 0.0f;
+            if (other != card) {
+                other.transform = CGAffineTransformConcat(other.transform, CGAffineTransformMakeTranslation(-w * 0.45f, 0.0f));
+                other.alpha = 0.0f;
+            }
         }
     }, ^(BOOL finished) {
         self.backdropImageView.image = nil;
@@ -1497,6 +1596,7 @@ typedef enum {
 @property (nonatomic, assign) NSUInteger pendingOpenToken;
 @property (nonatomic, assign) BOOL waitingForCleanSnap;
 @property (nonatomic, strong) UIImage *cachedHomeBlur;
+@property (nonatomic, strong) UIImage *cachedWallpaperBlur;
 @property (nonatomic, weak) UIView *bouncedHomeView;
 + (S6Manager *)sharedManager;
 - (void)installHomeBarIfNeeded;
@@ -1593,6 +1693,15 @@ static void S6DarwinNotificationCallback(CFNotificationCenterRef center,
         CFNotificationCenterAddObserver(nc, (__bridge const void *)self, S6DarwinNotificationCallback,
                                         names[i], NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     }
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(onWallpaperChanged:)
+                                                 name:@"SBWallpaperDidChangeNotification"
+                                               object:nil];
+}
+
+- (void)onWallpaperChanged:(NSNotification *)note {
+    self.cachedWallpaperBlur = nil;
+    self.cachedHomeBlur = nil;
 }
 
 - (void)layoutHomeBarForOrientation:(UIInterfaceOrientation)orient {
@@ -2364,9 +2473,9 @@ static void S6DarwinNotificationCallback(CFNotificationCenterRef center,
         NSUInteger tok = self.pendingOpenToken;
         S6PostDarwin(kS6NotifyRequestAppSnap);
 
-        // Fallback timeout (~0.14s) for OpenGL games or frozen apps that don't reply
+        // Fallback timeout (~0.24s) for OpenGL games or frozen apps that don't reply
         __weak S6Manager *weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.14 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.24 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             S6Manager *ss = weakSelf;
             if (!ss || !ss.waitingForCleanSnap || ss.pendingOpenToken != tok || ss.switcherView != nil || S6IsDeviceLocked()) return;
             ss.waitingForCleanSnap = NO;
@@ -2380,8 +2489,9 @@ static void S6DarwinNotificationCallback(CFNotificationCenterRef center,
 - (void)handleCleanAppSnapReady {
     SBApplication *front = S6FrontMostApplication();
     NSString *frontID = (front && [front respondsToSelector:@selector(displayIdentifier)]) ? [front displayIdentifier] : nil;
+    UIImage *cleanImg = nil;
     if (frontID.length > 0) {
-        UIImage *cleanImg = S6LoadCleanInAppSnapshot(frontID, 5.0);
+        cleanImg = S6LoadCleanInAppSnapshot(frontID, 5.0);
         if (cleanImg) {
             S6CacheSnapshot(cleanImg, frontID);
             self.lastSnapBundleID = frontID;
@@ -2393,6 +2503,8 @@ static void S6DarwinNotificationCallback(CFNotificationCenterRef center,
         self.waitingForCleanSnap = NO;
         self.pendingOpenToken = self.pendingOpenToken + 1;
         [self openSwitcherAnimated:YES fromLiveCard:nil liveScreen:nil orientation:S6CurrentSpringBoardOrientation() preferPreSnap:YES];
+    } else if (self.switcherView && cleanImg && frontID.length > 0) {
+        [self.switcherView updateSnapshot:cleanImg forBundleID:frontID];
     }
 }
 
@@ -2462,16 +2574,25 @@ static void S6DarwinNotificationCallback(CFNotificationCenterRef center,
     CGSize svSize = isLand ? CGSizeMake(sb.size.height, sb.size.width) : sb.size;
 
     // Build 100% opaque frosted blurred backdrop:
-    // - Inside any app: blur the foreground app's upright snapshot (never SpringBoard's transparent hole!)
-    // - On Home Screen: blur SpringBoard Home Screen and cache it as fallback
+    // - Inside any app: authentic iOS blurred Home Screen wallpaper (cached once -> fast & consistent!)
+    // - On Home Screen: blur SpringBoard Home Screen (icons + wallpaper)
     UIImage *blurredBg = nil;
     if (frontID.length > 0) {
-        UIImage *blurSrc = frontThumb ? frontThumb : (liveScreen ? S6OrientedDownscaleImage(liveScreen, orient, 1.0f) : nil);
-        if (blurSrc) {
-            blurredBg = S6BlurredImageFromImage(blurSrc, svSize);
+        if (!self.cachedWallpaperBlur) {
+            UIImage *wp = S6HomeWallpaperImage();
+            if (wp) {
+                self.cachedWallpaperBlur = S6BlurredImageFromImage(wp, sb.size);
+            }
         }
+        blurredBg = self.cachedWallpaperBlur;
         if (!blurredBg) {
             blurredBg = self.cachedHomeBlur;
+        }
+        if (!blurredBg) {
+            UIImage *blurSrc = frontThumb ? frontThumb : (liveScreen ? S6OrientedDownscaleImage(liveScreen, orient, 1.0f) : nil);
+            if (blurSrc) {
+                blurredBg = S6BlurredImageFromImage(blurSrc, svSize);
+            }
         }
     } else {
         blurredBg = S6BlurredSpringBoardBackdrop();
@@ -2795,7 +2916,7 @@ static BOOL S6WriteCleanAppSnapshot(UIInterfaceOrientation orient, BOOL asyncDis
     if (asyncDiskWrite) {
         // Offload JPEG encoding & disk write off main thread so quick flick-up has ZERO hitch!
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
-            NSData *jpg = UIImageJPEGRepresentation(img, 0.90f);
+            NSData *jpg = UIImageJPEGRepresentation(img, 0.78f);
             if (jpg && jpg.length > 0) {
                 [jpg writeToFile:path atomically:YES];
             }
@@ -2803,9 +2924,9 @@ static BOOL S6WriteCleanAppSnapshot(UIInterfaceOrientation orient, BOOL asyncDis
         return YES;
     }
 
-    NSData *jpg = UIImageJPEGRepresentation(img, 0.90f);
+    NSData *jpg = UIImageJPEGRepresentation(img, 0.78f);
     if (!jpg || jpg.length == 0) return NO;
-    return [jpg writeToFile:path atomically:YES];
+    return [jpg writeToFile:path atomically:NO];
 }
 
 static void S6AppRequestSnapDarwinCallback(CFNotificationCenterRef center,
@@ -2814,7 +2935,9 @@ static void S6AppRequestSnapDarwinCallback(CFNotificationCenterRef center,
                                            const void *object,
                                            CFDictionaryRef userInfo) {
     void (^work)(void) = ^{
-        if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
+        // Double-tapping Home / AssistiveTouch transitions the app to Inactive right away;
+        // accept both Active & Inactive (only skip Background) so AssistiveTouch is NEVER captured!
+        if ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground) return;
         UIInterfaceOrientation orient = [UIApplication sharedApplication].statusBarOrientation;
         if (S6WriteCleanAppSnapshot(orient, NO)) {
             S6PostDarwin(kS6NotifyAppSnapReady);
@@ -2855,6 +2978,10 @@ static void S6AppRestoreDarwinCallback(CFNotificationCenterRef center,
                                                  selector:@selector(onAppDidEnterBackground)
                                                      name:UIApplicationDidEnterBackgroundNotification
                                                    object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:gAppGestureCtrl
+                                                 selector:@selector(onAppWillResignActive)
+                                                     name:UIApplicationWillResignActiveNotification
+                                                   object:nil];
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
                                         (__bridge const void *)gAppGestureCtrl,
                                         S6AppRestoreDarwinCallback,
@@ -2869,6 +2996,11 @@ static void S6AppRestoreDarwinCallback(CFNotificationCenterRef center,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
     }
     return gAppGestureCtrl;
+}
+
+- (void)onAppWillResignActive {
+    UIInterfaceOrientation orient = [UIApplication sharedApplication].statusBarOrientation;
+    S6WriteCleanAppSnapshot(orient, YES);
 }
 
 - (void)onAppDidEnterBackground {
