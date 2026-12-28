@@ -29,6 +29,8 @@ static CFStringRef const kS6NotifyShowBar           = CFSTR("com.solidglass.swit
 static CFStringRef const kS6NotifyShowBarLandR      = CFSTR("com.solidglass.switcher6.showBarLandR");
 static CFStringRef const kS6NotifyShowBarLandL      = CFSTR("com.solidglass.switcher6.showBarLandL");
 static CFStringRef const kS6NotifyHideBar           = CFSTR("com.solidglass.switcher6.hideBar");
+static CFStringRef const kS6NotifyBottomCCOpen      = CFSTR("com.lockmusic18.bottomCCOpen");
+static BOOL gS6HomeBarEnabled = YES;
 static CFStringRef const kS6NotifyRestoreApp        = CFSTR("com.solidglass.switcher6.restoreApp");
 static CFStringRef const kS6NotifyRequestAppSnap    = CFSTR("com.solidglass.switcher6.reqSnap");
 static CFStringRef const kS6NotifyAppSnapReady      = CFSTR("com.solidglass.switcher6.snapReady");
@@ -727,6 +729,23 @@ static void S6FluidAnimate(NSTimeInterval duration,
     [CATransaction commit];
 }
 
+static void S6SwitcherSlideAnimate(NSTimeInterval duration,
+                                   BOOL isDismiss,
+                                   void (^animations)(void),
+                                   void (^completion)(BOOL finished)) {
+    [CATransaction begin];
+    CAMediaTimingFunction *curve = isDismiss
+        ? [CAMediaTimingFunction functionWithControlPoints:0.32f :0.0f :0.24f :1.0f]
+        : [CAMediaTimingFunction functionWithControlPoints:0.16f :1.0f :0.30f :1.0f];
+    [CATransaction setAnimationTimingFunction:curve];
+    [UIView animateWithDuration:duration
+                          delay:0.0
+                        options:(UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState)
+                     animations:animations
+                     completion:completion];
+    [CATransaction commit];
+}
+
 static void S6GentleDismissAnimate(NSTimeInterval duration,
                                    void (^animations)(void),
                                    void (^completion)(BOOL finished)) {
@@ -1211,24 +1230,34 @@ static void S6PlayHomeReturnZoomAnimation(void) {
         self.alpha = 1.0f;
         return;
     }
+    CGFloat slideX = -floorf((float)(self.bounds.size.width * 0.86f));
     self.backdropImageView.alpha = 0.0f;
     self.backdropVeilView.alpha = 0.0f;
-    self.cardsScrollView.alpha = 0.0f;
-    self.cardsScrollView.transform = CGAffineTransformMakeScale(1.06f, 1.06f);
+    self.cardsScrollView.alpha = 1.0f;
+    self.cardsScrollView.transform = CGAffineTransformConcat(
+        CGAffineTransformMakeScale(0.96f, 0.96f),
+        CGAffineTransformMakeTranslation(slideX, 0.0f));
+    self.emptyLabel.alpha = 0.0f;
 
-    S6FluidAnimate(0.28, ^{
+    [UIView animateWithDuration:0.24
+                          delay:0.0
+                        options:(UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState)
+                     animations:^{
         self.backdropImageView.alpha = 1.0f;
         self.backdropVeilView.alpha = 1.0f;
-        self.cardsScrollView.alpha = 1.0f;
-        self.cardsScrollView.transform = CGAffineTransformIdentity;
+        self.emptyLabel.alpha = 1.0f;
         if (transitionCard) {
             transitionCard.alpha = 0.0f;
         }
-    }, ^(BOOL finished) {
+    } completion:^(BOOL finished) {
         if (transitionCard) {
             [transitionCard removeFromSuperview];
         }
-    });
+    }];
+
+    S6SwitcherSlideAnimate(0.40, NO, ^{
+        self.cardsScrollView.transform = CGAffineTransformIdentity;
+    }, nil);
 }
 
 - (void)dismissToHome:(BOOL)goHome animated:(BOOL)animated completion:(void (^)(void))completion {
@@ -1258,15 +1287,24 @@ static void S6PlayHomeReturnZoomAnimation(void) {
         return;
     }
 
-    if (self.frontAppWasKilled || self.initialFrontBundleID.length == 0) {
+    if (self.frontAppWasKilled) {
         S6PlayHomeReturnZoomAnimation();
     }
 
-    S6FluidAnimate(0.24, ^{
+    CGFloat slideOutX = -floorf((float)(self.bounds.size.width * 0.90f));
+    [UIView animateWithDuration:0.28
+                          delay:0.04
+                        options:(UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState)
+                     animations:^{
         self.backdropImageView.alpha = 0.0f;
         self.backdropVeilView.alpha = 0.0f;
-        self.cardsScrollView.alpha = 0.0f;
-        self.cardsScrollView.transform = CGAffineTransformMakeScale(0.93f, 0.93f);
+        self.emptyLabel.alpha = 0.0f;
+    } completion:nil];
+
+    S6SwitcherSlideAnimate(0.32, YES, ^{
+        self.cardsScrollView.transform = CGAffineTransformConcat(
+            CGAffineTransformMakeScale(0.96f, 0.96f),
+            CGAffineTransformMakeTranslation(slideOutX, 0.0f));
     }, ^(BOOL finished) {
         finish();
     });
@@ -1606,6 +1644,7 @@ static void S6DarwinNotificationCallback(CFNotificationCenterRef center,
 
 - (void)installHomeBarIfNeeded {
     [self registerDarwinObserversIfNeeded];
+    if (!gS6HomeBarEnabled) return;
     if (self.homeBarInstalled) return;
     CGRect screenBounds = [UIScreen mainScreen].bounds;
     if (screenBounds.size.width < 100.0f || screenBounds.size.height < 100.0f) return;
@@ -3209,6 +3248,102 @@ static CGPoint S6PhysicalScreenPointForTouch(UITouch *t) {
 
 %end
 
+// Ultra-lightweight bottom-edge swipe-up detector inside foreground apps when Home Bar / Switcher is disabled,
+// allowing iPhone Home-button style Control Center (swipe up from bottom edge anywhere!).
+@interface S6BottomCCAppDetector : NSObject
+@property (nonatomic, assign) BOOL tracking;
+@property (nonatomic, assign) BOOL fired;
+@property (nonatomic, assign) CGPoint startVis;
+@property (nonatomic, assign) UIInterfaceOrientation startOri;
+@property (nonatomic, assign) CGSize startVisSize;
++ (S6BottomCCAppDetector *)shared;
+- (BOOL)handleEvent:(UIEvent *)event;
+@end
+
+@implementation S6BottomCCAppDetector
+
++ (S6BottomCCAppDetector *)shared {
+    static S6BottomCCAppDetector *inst = nil;
+    if (!inst) inst = [[S6BottomCCAppDetector alloc] init];
+    return inst;
+}
+
+- (BOOL)handleEvent:(UIEvent *)event {
+    if (!event || event.type != UIEventTypeTouches) return NO;
+    NSSet *touches = [event allTouches];
+    if (touches.count != 1) {
+        self.tracking = NO;
+        self.fired = NO;
+        return NO;
+    }
+    UITouch *t = [touches anyObject];
+    if (!t || !t.window) return NO;
+
+    if (t.phase == UITouchPhaseBegan) {
+        self.tracking = NO;
+        self.fired = NO;
+        UIInterfaceOrientation ori = [[UIApplication sharedApplication] statusBarOrientation];
+        CGPoint phys = S6PhysicalScreenPointForTouch(t);
+        CGSize sb = [UIScreen mainScreen].bounds.size;
+        CGSize visSize = CGSizeZero;
+        CGPoint vis = S6VisualPointFromPortraitPoint(phys, sb, ori, &visSize);
+        if (vis.y >= visSize.height - 20.0f) {
+            self.tracking = YES;
+            self.startVis = vis;
+            self.startOri = ori;
+            self.startVisSize = visSize;
+        }
+        return NO;
+    }
+
+    if (!self.tracking) return NO;
+
+    if (t.phase == UITouchPhaseMoved) {
+        if (self.fired) return YES;
+        CGPoint phys = S6PhysicalScreenPointForTouch(t);
+        CGSize sb = [UIScreen mainScreen].bounds.size;
+        CGSize visSize = CGSizeZero;
+        CGPoint vis = S6VisualPointFromPortraitPoint(phys, sb, self.startOri, &visSize);
+        CGFloat dy = self.startVis.y - vis.y;
+        CGFloat dx = fabsf((float)(vis.x - self.startVis.x));
+        if (dx > 28.0f && dx > dy * 1.2f) {
+            self.tracking = NO;
+            return NO;
+        }
+        if (dy >= 22.0f && dy > dx * 1.25f) {
+            self.fired = YES;
+            S6PostDarwin(kS6NotifyBottomCCOpen);
+            return YES;
+        }
+        return NO;
+    }
+
+    if (t.phase == UITouchPhaseEnded || t.phase == UITouchPhaseCancelled) {
+        BOOL wasFired = self.fired;
+        self.tracking = NO;
+        self.fired = NO;
+        return wasFired;
+    }
+    return NO;
+}
+
+@end
+
+%group BottomCCAppGroup
+
+%hook UIApplication
+
+- (void)sendEvent:(UIEvent *)event {
+    if ([[S6BottomCCAppDetector shared] handleEvent:event]) {
+        return;
+    }
+    %orig;
+}
+
+%end
+
+%end
+
 // ============================================================================
 // Process-Safe Constructor (SpringBoard vs Foreground UIKit Apps)
 // ============================================================================
@@ -3220,16 +3355,28 @@ static BOOL IOS18SuiteModuleEnabled(NSString *key) {
 }
 
 %ctor {
-    if (!IOS18SuiteModuleEnabled(@"enableSwitcher")) return;
+    BOOL hbEnabled = IOS18SuiteModuleEnabled(@"enableSwitcher");
+    BOOL ccEnabled = IOS18SuiteModuleEnabled(@"enableLockMusic");
+    gS6HomeBarEnabled = hbEnabled;
+
     NSString *bid = [[NSBundle mainBundle] bundleIdentifier];
     if (!bid || bid.length == 0) return;
     if ([bid isEqualToString:@"com.apple.springboard"]) {
+        // App Switcher cards (slide-from-left) are always integrated; enableSwitcher toggles the bottom Home Bar.
         %init(SpringBoardGroup);
     } else {
-        %init(AppGestureGroup);
-        // Initialize Darwin snap/restore observers right after app finishes booting!
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [S6AppGestureController shared];
-        });
+        if (hbEnabled) {
+            %init(AppGestureGroup);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [S6AppGestureController shared];
+            });
+        } else {
+            if (ccEnabled) {
+                %init(BottomCCAppGroup);
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [S6AppGestureController shared];
+            });
+        }
     }
 }

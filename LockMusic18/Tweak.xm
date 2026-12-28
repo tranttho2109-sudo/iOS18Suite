@@ -1232,6 +1232,14 @@ static BOOL LM18ShouldUseGridControlCenter(void) {
     return gLM18UseGridControlCenter;
 }
 
+static BOOL LM18UseBottomEdgeControlCenter(void) {
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.solidglass.ios18suite.plist"];
+    if (![d isKindOfClass:[NSDictionary class]]) return NO;
+    id sw = [d objectForKey:@"enableSwitcher"];
+    BOOL swOn = (sw && [sw respondsToSelector:@selector(boolValue)]) ? [sw boolValue] : YES;
+    return !swOn;
+}
+
 static UIColor *LM18CurrentClockColor(CGFloat alphaMult) {
     if (!gLM18ClockColor) LM18ReloadUserPreferences();
     return [gLM18ClockColor colorWithAlphaComponent:MAX(0.15f, MIN(1.0f, gLM18ClockAlpha * alphaMult))];
@@ -3965,6 +3973,15 @@ static void LM18TopEdgeSwipeCallback(CFNotificationCenterRef center, void *obser
     } else if (CFStringCompare(name, CFSTR("com.lockmusic18.topLeftSwipe"), 0) == kCFCompareEqualTo) {
         gLM18AppTopEdgeSide = -1;
         gLM18AppTopEdgeTime = CACurrentMediaTime();
+    } else if (CFStringCompare(name, CFSTR("com.lockmusic18.bottomCCOpen"), 0) == kCFCompareEqualTo) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!LM18UseBottomEdgeControlCenter() || !LM18CanShowNotificationCenter()) return;
+            LM18LockController *ctrl = [LM18LockController sharedController];
+            if ([ctrl.controlCenter isVisible]) return;
+            [[LM18FloatingBannerController sharedBanner] dismissAnimated:NO];
+            [ctrl closeNotificationCenterAnimated:NO];
+            [ctrl.controlCenter openAnimated];
+        });
     }
 }
 
@@ -4057,6 +4074,12 @@ static void P18AttachAndActivateOverlayIfNeeded(UIView *lv);
                                     NULL,
                                     LM18TopEdgeSwipeCallback,
                                     CFSTR("com.lockmusic18.topLeftSwipe"),
+                                    NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    NULL,
+                                    LM18TopEdgeSwipeCallback,
+                                    CFSTR("com.lockmusic18.bottomCCOpen"),
                                     NULL,
                                     CFNotificationSuspensionBehaviorDeliverImmediately);
 
@@ -6647,6 +6670,7 @@ static UIImage *LM18ArtworkImageFromObject(id artworkObject) {
 - (void)handleScreenDim {
     [self closeNotificationCenterAnimated:NO];
     [self.controlCenter closeAnimated:NO];
+    [self.controlCenter updateBottomEdgeGrabber];
     self.isScreenAwake = NO;
     [self stopClockTimer];
     [self updateProgressTimerRunning:NO];
@@ -6723,6 +6747,9 @@ static UIImage *LM18ArtworkImageFromObject(id artworkObject) {
     NSString *pendingID = [self.pendingLaunchBundleID copy];
     self.pendingLaunchBundleID = nil;
     [self handleUnlockStarting];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self.controlCenter updateBottomEdgeGrabber];
+    });
     if (pendingID.length > 0) {
         [self launchBundleIdentifier:pendingID];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.60 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -7862,13 +7889,15 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
     }
 
     BOOL wantsControls = NO;
-    if (landscape && (CACurrentMediaTime() - gLM18AppTopEdgeTime) < 0.75 && gLM18AppTopEdgeSide != 0) {
-        wantsControls = (gLM18AppTopEdgeSide > 0);
-        gLM18AppTopEdgeSide = 0;
-    } else if (landscape) {
-        wantsControls = (location.x >= width * 0.50f);
-    } else {
-        wantsControls = (location.x >= width * (2.0f / 3.0f));
+    if (!LM18UseBottomEdgeControlCenter()) {
+        if (landscape && (CACurrentMediaTime() - gLM18AppTopEdgeTime) < 0.75 && gLM18AppTopEdgeSide != 0) {
+            wantsControls = (gLM18AppTopEdgeSide > 0);
+            gLM18AppTopEdgeSide = 0;
+        } else if (landscape) {
+            wantsControls = (location.x >= width * 0.50f);
+        } else {
+            wantsControls = (location.x >= width * (2.0f / 3.0f));
+        }
     }
 
     BOOL controlsVisible = [controller.controlCenter isVisible];
@@ -7957,6 +7986,9 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
     [controller.controlCenter closeAnimated:NO];
     [controller.controlCenter discardPreparedInterface];
     %orig;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.20 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [controller.controlCenter updateBottomEdgeGrabber];
+    });
 }
 
 %end

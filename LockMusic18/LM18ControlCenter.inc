@@ -644,6 +644,10 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
 @property (nonatomic, strong) UIView *rotContainer;
 @property (nonatomic, assign) UIInterfaceOrientation builtOrientation;
 @property (nonatomic, assign) BOOL builtGridStyle;
+@property (nonatomic, assign) BOOL bottomEdgeMode;
+@property (nonatomic, strong) UIWindow *bottomEdgeWindow;
+@property (nonatomic, strong) UIPanGestureRecognizer *bottomEdgePan;
+@property (nonatomic, assign) UIInterfaceOrientation bottomEdgePanOri;
 @property (nonatomic, strong) UIImageView *backdropImage;
 @property (nonatomic, strong) UIView *controls;
 @property (nonatomic, strong) UIStatusBar *statusBar;
@@ -681,6 +685,7 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
 - (void)schedulePreparation;
 - (void)discardPreparedInterface;
 - (void)handlePreferencesChanged;
+- (void)updateBottomEdgeGrabber;
 - (void)prepareReveal;
 - (void)trackRevealAtDistance:(CGFloat)distance;
 - (void)finishRevealAtDistance:(CGFloat)distance velocity:(CGFloat)velocity;
@@ -933,15 +938,147 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
     [self updateMusicWithTitle:nil artist:nil trackKey:nil playing:NO elapsed:0.0 duration:0.0 loadArtwork:nil];
 }
 
+static UIImage *LM18DrawChevronDownIcon(void) {
+    static UIImage *cached = nil;
+    if (cached) return cached;
+    CGSize sz = CGSizeMake(30.0f, 12.0f);
+    UIGraphicsBeginImageContextWithOptions(sz, NO, 0.0f);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGContextSetStrokeColorWithColor(ctx, [UIColor colorWithWhite:1.0f alpha:0.65f].CGColor);
+    CGContextSetLineWidth(ctx, 3.2f);
+    CGContextSetLineCap(ctx, kCGLineCapRound);
+    CGContextSetLineJoin(ctx, kCGLineJoinRound);
+    CGContextMoveToPoint(ctx, 4.0f, 3.0f);
+    CGContextAddLineToPoint(ctx, 15.0f, 9.0f);
+    CGContextAddLineToPoint(ctx, 26.0f, 3.0f);
+    CGContextStrokePath(ctx);
+    cached = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return cached;
+}
+
+- (void)addDismissHandleForWidth:(CGFloat)width height:(CGFloat)height landscape:(BOOL)landscape {
+    if (self.bottomEdgeMode) {
+        UIButton *chevronBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+        chevronBtn.frame = CGRectMake(floorf((width - 120.0f) * 0.5f), landscape ? 2.0f : 6.0f, 120.0f, 34.0f);
+        chevronBtn.accessibilityLabel = LM18ControlText(@"\u0110\u00f3ng Trung t\u00e2m \u0111i\u1ec1u khi\u1ec3n", @"Close Control Center");
+        [chevronBtn setImage:LM18DrawChevronDownIcon() forState:UIControlStateNormal];
+        [chevronBtn addTarget:self action:@selector(onClose) forControlEvents:UIControlEventTouchUpInside];
+        UIPanGestureRecognizer *topPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onDismissPan:)];
+        topPan.delegate = self;
+        topPan.maximumNumberOfTouches = 1;
+        [chevronBtn addGestureRecognizer:topPan];
+        [self.controls addSubview:chevronBtn];
+
+        UIPanGestureRecognizer *bgPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onDismissPan:)];
+        bgPan.delegate = self;
+        bgPan.maximumNumberOfTouches = 1;
+        [self.controls addGestureRecognizer:bgPan];
+        return;
+    }
+
+    CGFloat h = landscape ? 34.0f : 38.0f;
+    CGFloat barW = landscape ? 104.0f : 72.0f;
+    CGFloat barY = landscape ? 22.0f : 26.0f;
+    UIButton *dismiss = [UIButton buttonWithType:UIButtonTypeCustom];
+    dismiss.frame = CGRectMake(0.0f, height - h, width, h);
+    dismiss.accessibilityLabel = LM18ControlText(@"\u0110\u00f3ng Trung t\u00e2m \u0111i\u1ec1u khi\u1ec3n", @"Close Control Center");
+    [dismiss addTarget:self action:@selector(onClose) forControlEvents:UIControlEventTouchUpInside];
+    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake((width - barW) * 0.5f, barY, barW, 4.0f)];
+    bar.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.72f];
+    bar.layer.cornerRadius = 2.0f;
+    bar.userInteractionEnabled = NO;
+    [dismiss addSubview:bar];
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onDismissPan:)];
+    pan.delegate = self;
+    pan.maximumNumberOfTouches = 1;
+    [dismiss addGestureRecognizer:pan];
+    [self.controls addSubview:dismiss];
+}
+
+- (void)updateBottomEdgeGrabber {
+    BOOL wantBottom = LM18UseBottomEdgeControlCenter();
+    if (!wantBottom) {
+        if (self.bottomEdgeWindow) {
+            self.bottomEdgeWindow.hidden = YES;
+            self.bottomEdgeWindow = nil;
+            self.bottomEdgePan = nil;
+        }
+        return;
+    }
+    if (!self.bottomEdgeWindow) {
+        self.bottomEdgeWindow = [[UIWindow alloc] initWithFrame:CGRectZero];
+        self.bottomEdgeWindow.windowLevel = 1050.0f;
+        self.bottomEdgeWindow.backgroundColor = [UIColor clearColor];
+        self.bottomEdgeWindow.opaque = NO;
+        self.bottomEdgeWindow.userInteractionEnabled = YES;
+        self.bottomEdgePan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onBottomEdgePan:)];
+        self.bottomEdgePan.delegate = self;
+        self.bottomEdgePan.maximumNumberOfTouches = 1;
+        [self.bottomEdgeWindow addGestureRecognizer:self.bottomEdgePan];
+    }
+
+    CGRect sb = [UIScreen mainScreen].bounds;
+    CGFloat w = sb.size.width;
+    CGFloat h = sb.size.height;
+    CGFloat strip = 16.0f;
+    UIInterfaceOrientation ori = LM18CurrentOrientation();
+    if (ori == UIInterfaceOrientationLandscapeRight) {
+        self.bottomEdgeWindow.frame = CGRectMake(0.0f, 24.0f, strip, MAX(80.0f, h - 48.0f));
+    } else if (ori == UIInterfaceOrientationLandscapeLeft) {
+        self.bottomEdgeWindow.frame = CGRectMake(w - strip, 24.0f, strip, MAX(80.0f, h - 48.0f));
+    } else if (ori == UIInterfaceOrientationPortraitUpsideDown) {
+        self.bottomEdgeWindow.frame = CGRectMake(24.0f, 0.0f, MAX(80.0f, w - 48.0f), strip);
+    } else {
+        self.bottomEdgeWindow.frame = CGRectMake(24.0f, h - strip, MAX(80.0f, w - 48.0f), strip);
+    }
+
+    BOOL canShow = LM18CanShowNotificationCenter() && ![self isVisible];
+    self.bottomEdgeWindow.hidden = !canShow;
+}
+
+- (void)onBottomEdgePan:(UIPanGestureRecognizer *)pan {
+    UIWindow *win = self.bottomEdgeWindow;
+    if (!win) return;
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        self.bottomEdgePanOri = LM18CurrentOrientation();
+        [self prepareReveal];
+    }
+    CGPoint tr = [pan translationInView:win];
+    CGPoint vel = [pan velocityInView:win];
+    CGFloat upDist = -tr.y;
+    CGFloat upVel = -vel.y;
+    if (self.bottomEdgePanOri == UIInterfaceOrientationLandscapeRight) {
+        upDist = tr.x;
+        upVel = vel.x;
+    } else if (self.bottomEdgePanOri == UIInterfaceOrientationLandscapeLeft) {
+        upDist = -tr.x;
+        upVel = -vel.x;
+    } else if (self.bottomEdgePanOri == UIInterfaceOrientationPortraitUpsideDown) {
+        upDist = tr.y;
+        upVel = vel.y;
+    }
+
+    if (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged) {
+        [self trackRevealAtDistance:MAX(0.0f, upDist)];
+    } else if (pan.state == UIGestureRecognizerStateEnded) {
+        [self finishRevealAtDistance:MAX(0.0f, upDist) velocity:upVel];
+    } else if (pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) {
+        [self cancelReveal];
+    }
+}
+
 - (void)buildInterfaceIfNeeded {
     UIInterfaceOrientation ori = LM18CurrentOrientation();
     BOOL gridStyle = LM18ShouldUseGridControlCenter();
+    BOOL bottomMode = LM18UseBottomEdgeControlCenter();
     if (self.window) {
-        if ((self.builtOrientation == ori && self.builtGridStyle == gridStyle) || [self isVisible]) return;
+        if ((self.builtOrientation == ori && self.builtGridStyle == gridStyle && self.bottomEdgeMode == bottomMode) || [self isVisible]) return;
         [self discardPreparedInterface];
     }
     self.builtOrientation = ori;
     self.builtGridStyle = gridStyle;
+    self.bottomEdgeMode = bottomMode;
     BOOL landscape = LM18IsLandscapeOrientation(ori);
     CGRect screenBounds = [UIScreen mainScreen].bounds;
     CGSize oriented = LM18OrientedScreenSize(ori);
@@ -1059,20 +1196,7 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
         [self.controls addSubview:self.brightness];
         [self.controls addSubview:self.volume];
 
-        UIButton *dismiss = [UIButton buttonWithType:UIButtonTypeCustom];
-        dismiss.frame = CGRectMake(0.0f, height - 34.0f, width, 34.0f);
-        dismiss.accessibilityLabel = LM18ControlText(@"\u0110\u00f3ng Trung t\u00e2m \u0111i\u1ec1u khi\u1ec3n", @"Close Control Center");
-        [dismiss addTarget:self action:@selector(onClose) forControlEvents:UIControlEventTouchUpInside];
-        UIView *bar = [[UIView alloc] initWithFrame:CGRectMake((width - 104.0f) * 0.5f, 22.0f, 104.0f, 4.0f)];
-        bar.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.72f];
-        bar.layer.cornerRadius = 2.0f;
-        bar.userInteractionEnabled = NO;
-        [dismiss addSubview:bar];
-        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onDismissPan:)];
-        pan.delegate = self;
-        pan.maximumNumberOfTouches = 1;
-        [dismiss addGestureRecognizer:pan];
-        [self.controls addSubview:dismiss];
+        [self addDismissHandleForWidth:width height:height landscape:YES];
         return;
     }
 
@@ -1141,20 +1265,7 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
         [self.controls addSubview:self.brightness];
         [self.controls addSubview:self.volume];
 
-        UIButton *dismiss = [UIButton buttonWithType:UIButtonTypeCustom];
-        dismiss.frame = CGRectMake(0.0f, height - 34.0f, width, 34.0f);
-        dismiss.accessibilityLabel = LM18ControlText(@"\u0110\u00f3ng Trung t\u00e2m \u0111i\u1ec1u khi\u1ec3n", @"Close Control Center");
-        [dismiss addTarget:self action:@selector(onClose) forControlEvents:UIControlEventTouchUpInside];
-        UIView *bar = [[UIView alloc] initWithFrame:CGRectMake((width - 104.0f) * 0.5f, 22.0f, 104.0f, 4.0f)];
-        bar.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.72f];
-        bar.layer.cornerRadius = 2.0f;
-        bar.userInteractionEnabled = NO;
-        [dismiss addSubview:bar];
-        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onDismissPan:)];
-        pan.delegate = self;
-        pan.maximumNumberOfTouches = 1;
-        [dismiss addGestureRecognizer:pan];
-        [self.controls addSubview:dismiss];
+        [self addDismissHandleForWidth:width height:height landscape:YES];
         return;
     }
 
@@ -1233,19 +1344,7 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
         [allSwitches addObject:torch];
         self.switchButtons = allSwitches;
 
-        UIButton *dismiss = [UIButton buttonWithType:UIButtonTypeCustom];
-        dismiss.frame = CGRectMake(0.0f, height - 38.0f, width, 38.0f);
-        dismiss.accessibilityLabel = LM18ControlText(@"\u0110\u00f3ng Trung t\u00e2m \u0111i\u1ec1u khi\u1ec3n", @"Close Control Center");
-        [dismiss addTarget:self action:@selector(onClose) forControlEvents:UIControlEventTouchUpInside];
-        UIView *bar = [[UIView alloc] initWithFrame:CGRectMake((width - 72.0f) * 0.5f, 26.0f, 72.0f, 4.0f)];
-        bar.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.72f];
-        bar.layer.cornerRadius = 2.0f;
-        bar.userInteractionEnabled = NO;
-        [dismiss addSubview:bar];
-        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onDismissPan:)];
-        pan.delegate = self;
-        [dismiss addGestureRecognizer:pan];
-        [self.controls addSubview:dismiss];
+        [self addDismissHandleForWidth:width height:height landscape:NO];
         return;
     }
 
@@ -1306,23 +1405,12 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
     [self.volume addTarget:self action:@selector(onVolume:) forControlEvents:UIControlEventValueChanged];
     [self.controls addSubview:self.brightness];
     [self.controls addSubview:self.volume];
-    UIButton *dismiss = [UIButton buttonWithType:UIButtonTypeCustom];
-    dismiss.frame = CGRectMake(0.0f, height - 38.0f, width, 38.0f);
-    dismiss.accessibilityLabel = LM18ControlText(@"\u0110\u00f3ng Trung t\u00e2m \u0111i\u1ec1u khi\u1ec3n", @"Close Control Center");
-    [dismiss addTarget:self action:@selector(onClose) forControlEvents:UIControlEventTouchUpInside];
-    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake((width - 72.0f) * 0.5f, 26.0f, 72.0f, 4.0f)];
-    bar.backgroundColor = [UIColor colorWithWhite:1.0f alpha:0.72f];
-    bar.layer.cornerRadius = 2.0f;
-    bar.userInteractionEnabled = NO;
-    [dismiss addSubview:bar];
-    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onDismissPan:)];
-    pan.delegate = self;
-    [dismiss addGestureRecognizer:pan];
-    [self.controls addSubview:dismiss];
+    [self addDismissHandleForWidth:width height:height landscape:NO];
 }
 
 - (void)schedulePreparation {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(prepareIfIdle:) object:nil];
+    [self updateBottomEdgeGrabber];
     if (![self isVisible]) {
         [self performSelector:@selector(prepareIfIdle:) withObject:nil afterDelay:0.26
                       inModes:[NSArray arrayWithObject:NSDefaultRunLoopMode]];
@@ -1721,7 +1809,8 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
     _progress = clamped;
     self.backdropImage.alpha = _progress;
     self.controls.alpha = _progress;
-    CGFloat ty = (_progress >= 1.0f) ? 0.0f : -(1.0f - _progress) * 36.0f;
+    CGFloat shift = self.bottomEdgeMode ? 48.0f : -36.0f;
+    CGFloat ty = (_progress >= 1.0f) ? 0.0f : (1.0f - _progress) * shift;
     self.controls.transform = CGAffineTransformMakeTranslation(0.0f, ty);
 }
 
@@ -1754,8 +1843,9 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
     self.lastTrackTime = CACurrentMediaTime();
     self.backdropImage.alpha = 0.0f;
     self.controls.alpha = 0.0f;
-    self.controls.transform = CGAffineTransformMakeTranslation(0.0f, -36.0f);
+    self.controls.transform = CGAffineTransformMakeTranslation(0.0f, self.bottomEdgeMode ? 48.0f : -36.0f);
     [self setControlsRasterized:YES];
+    if (self.bottomEdgeWindow) self.bottomEdgeWindow.hidden = YES;
     self.window.hidden = NO;
 }
 
@@ -1830,9 +1920,10 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
     self.controls.userInteractionEnabled = NO;
     self.backdropImage.alpha = 0.0f;
     self.controls.alpha = 0.0f;
-    self.controls.transform = CGAffineTransformMakeTranslation(0.0f, -36.0f);
+    self.controls.transform = CGAffineTransformMakeTranslation(0.0f, self.bottomEdgeMode ? 48.0f : -36.0f);
     self.presentation = LM18ControlCenterHidden;
     _progress = 0.0f;
+    [self updateBottomEdgeGrabber];
     [self schedulePreparation];
 }
 
@@ -1897,17 +1988,49 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    if (gestureRecognizer == self.bottomEdgePan) {
+        return self.presentation == LM18ControlCenterHidden
+            && LM18CanShowNotificationCenter()
+            && !__atomic_load_n(&gLM18NotificationCenterVisible, __ATOMIC_RELAXED);
+    }
     if ([gestureRecognizer isKindOfClass:[UITapGestureRecognizer class]]) {
         return self.presentation == LM18ControlCenterOpen && touch.view == self.controls;
+    }
+    if ([gestureRecognizer isKindOfClass:[UIPanGestureRecognizer class]] && gestureRecognizer.view == self.controls) {
+        if ([touch.view isKindOfClass:[UIControl class]] || [touch.view.superview isKindOfClass:[UIControl class]]) return NO;
     }
     return YES;
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if (gestureRecognizer == self.bottomEdgePan) {
+        if (self.presentation != LM18ControlCenterHidden || !LM18CanShowNotificationCenter()) return NO;
+        if (__atomic_load_n(&gLM18NotificationCenterVisible, __ATOMIC_RELAXED)) return NO;
+        UIWindow *win = self.bottomEdgeWindow;
+        if (!win) return NO;
+        CGPoint vel = [self.bottomEdgePan velocityInView:win];
+        UIInterfaceOrientation ori = LM18CurrentOrientation();
+        CGFloat upVel = -vel.y;
+        CGFloat sideVel = vel.x;
+        if (ori == UIInterfaceOrientationLandscapeRight) {
+            upVel = vel.x;
+            sideVel = vel.y;
+        } else if (ori == UIInterfaceOrientationLandscapeLeft) {
+            upVel = -vel.x;
+            sideVel = vel.y;
+        } else if (ori == UIInterfaceOrientationPortraitUpsideDown) {
+            upVel = vel.y;
+            sideVel = vel.x;
+        }
+        return upVel > 0.0f && upVel >= fabsf(sideVel) * 1.1f;
+    }
     if (self.presentation != LM18ControlCenterOpen) return NO;
     if (![gestureRecognizer isKindOfClass:[UIPanGestureRecognizer class]]) return YES;
     UIView *coordView = self.rotContainer ? self.rotContainer : self.window;
     CGPoint velocity = [(UIPanGestureRecognizer *)gestureRecognizer velocityInView:coordView];
+    if (self.bottomEdgeMode) {
+        return velocity.y > 0.0f && velocity.y >= fabsf(velocity.x);
+    }
     return velocity.y < 0.0f && -velocity.y >= fabsf(velocity.x);
 }
 
@@ -1921,7 +2044,8 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
     UIView *coordView = self.rotContainer ? self.rotContainer : self.window;
     CGFloat height = coordView.bounds.size.height;
     CGFloat offset = [pan translationInView:coordView].y;
-    CGFloat rawTarget = MAX(0.0f, MIN(1.0f, 1.0f + offset / MAX(1.0f, height * 0.62f)));
+    CGFloat signedOffset = self.bottomEdgeMode ? -offset : offset;
+    CGFloat rawTarget = MAX(0.0f, MIN(1.0f, 1.0f + signedOffset / MAX(1.0f, height * 0.62f)));
     CFTimeInterval now = CACurrentMediaTime();
     CFTimeInterval dt = now - self.lastTrackTime;
     self.lastTrackTime = now;
@@ -1934,7 +2058,9 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
     self.progress = next;
     if (pan.state == UIGestureRecognizerStateEnded) {
         CGFloat velocity = [pan velocityInView:coordView].y;
-        BOOL close = LM18ShouldFinishNotificationCenterSwipe(-offset, -velocity, height);
+        CGFloat closeDist = self.bottomEdgeMode ? offset : -offset;
+        CGFloat closeVel = self.bottomEdgeMode ? velocity : -velocity;
+        BOOL close = LM18ShouldFinishNotificationCenterSwipe(closeDist, closeVel, height);
         [self settleOpen:!close velocity:velocity];
     } else if (pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) {
         [self settleOpen:YES velocity:0.0f];
