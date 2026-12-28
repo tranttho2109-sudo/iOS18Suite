@@ -403,7 +403,7 @@ typedef enum {
     [self.pillShadow addGestureRecognizer:tap];
 
     // 2. Top Silent/Ring Pill (iOS 18 floating dynamic pill)
-    self.mutePill = [[UIView alloc] initWithFrame:CGRectMake(0.0f, 0.0f, 162.0f, 44.0f)];
+    self.mutePill = [[UIView alloc] initWithFrame:CGRectMake(0.0f, 0.0f, 176.0f, 44.0f)];
     self.mutePill.backgroundColor = [UIColor colorWithRed:0.12f green:0.13f blue:0.16f alpha:0.92f];
     self.mutePill.layer.cornerRadius = 22.0f;
     self.mutePill.layer.borderWidth = 0.5f;
@@ -421,16 +421,20 @@ typedef enum {
     self.muteIcon.contentMode = UIViewContentModeCenter;
     [self.mutePill addSubview:self.muteIcon];
 
-    self.muteTitle = [[UILabel alloc] initWithFrame:CGRectMake(40.0f, 6.0f, 110.0f, 17.0f)];
+    self.muteTitle = [[UILabel alloc] initWithFrame:CGRectMake(34.0f, 6.0f, 108.0f, 17.0f)];
     self.muteTitle.backgroundColor = [UIColor clearColor];
     self.muteTitle.textColor = [UIColor whiteColor];
+    self.muteTitle.textAlignment = NSTextAlignmentCenter;
+    self.muteTitle.adjustsFontSizeToFitWidth = YES;
+    self.muteTitle.minimumScaleFactor = 0.85f;
     self.muteTitle.font = [UIFont fontWithName:@"HelveticaNeue-Bold" size:12.5f];
     if (!self.muteTitle.font) self.muteTitle.font = [UIFont boldSystemFontOfSize:12.5f];
     [self.mutePill addSubview:self.muteTitle];
 
-    self.muteSub = [[UILabel alloc] initWithFrame:CGRectMake(40.0f, 22.0f, 110.0f, 15.0f)];
+    self.muteSub = [[UILabel alloc] initWithFrame:CGRectMake(34.0f, 22.0f, 108.0f, 15.0f)];
     self.muteSub.backgroundColor = [UIColor clearColor];
     self.muteSub.textColor = [UIColor colorWithWhite:1.0f alpha:0.65f];
+    self.muteSub.textAlignment = NSTextAlignmentCenter;
     self.muteSub.font = [UIFont fontWithName:@"HelveticaNeue-Medium" size:11.0f];
     if (!self.muteSub.font) self.muteSub.font = [UIFont systemFontOfSize:11.0f];
     [self.mutePill addSubview:self.muteSub];
@@ -749,8 +753,8 @@ static void V18GentleAnimate(NSTimeInterval duration, BOOL isExit, void (^animat
 
     BOOL vi = V18IsVietnamese();
     self.muteIcon.image = V18MuteBellIcon(silent);
-    self.muteTitle.text = vi ? (silent ? @"Ch\u1ebf \u0111\u1ed9 Im l\u1eb7ng" : @"Chu\u00f4ng") : (silent ? @"Silent Mode" : @"Ring");
-    self.muteSub.text   = vi ? (silent ? @"B\u1eadt" : @"B\u1eadt") : (silent ? @"On" : @"On");
+    self.muteTitle.text = vi ? @"Ch\u1ebf \u0111\u1ed9 im l\u1eb7ng" : @"Silent Mode";
+    self.muteSub.text   = vi ? (silent ? @"B\u1eadt" : @"T\u1eaft") : (silent ? @"On" : @"Off");
     self.muteSub.textColor = silent
         ? [UIColor colorWithRed:1.0f green:0.32f blue:0.28f alpha:0.95f]
         : [UIColor colorWithWhite:1.0f alpha:0.72f];

@@ -70,6 +70,21 @@ typedef NS_ENUM(NSInteger, LM18Control) {
 - (void)setBrightnessLevel:(float)level;
 @end
 
+@interface LM18V18HUDManagerProxy : NSObject
++ (id)shared;
+- (void)showMuteSwitchSilent:(BOOL)silent;
+@end
+
+@interface LM18SBRingerHUDViewProxy : UIView
+- (void)setSilent:(BOOL)silent;
+@end
+
+@interface LM18SBHUDControllerProxy : NSObject
++ (id)sharedHUDController;
+- (void)presentHUDView:(id)view autoDismissWithDelay:(double)delay;
+- (void)presentHUDView:(id)view;
+@end
+
 @interface LM18ControlCenterServices : NSObject
 @property (nonatomic, strong) BBSettingsGateway *quietModeGateway;
 @property (nonatomic, assign) NSInteger quietModeState;
@@ -262,6 +277,27 @@ static SBOrientationLockManager *LM18OrientationManager(void) {
             SBMediaController *mc = [mcCls respondsToSelector:@selector(sharedInstance)] ? [mcCls sharedInstance] : nil;
             if ([mc respondsToSelector:@selector(setRingerMuted:)]) {
                 [mc setRingerMuted:enabled];
+            }
+            Class v18Cls = NSClassFromString(@"V18HUDManager");
+            id v18Mgr = [v18Cls respondsToSelector:@selector(shared)] ? [v18Cls shared] : nil;
+            if (v18Mgr && [v18Mgr respondsToSelector:@selector(showMuteSwitchSilent:)]) {
+                [(LM18V18HUDManagerProxy *)v18Mgr showMuteSwitchSilent:enabled];
+            } else {
+                Class ringerHUDCls = NSClassFromString(@"SBRingerHUDView");
+                Class hudCtrlCls = NSClassFromString(@"SBHUDController");
+                id hudCtrl = [hudCtrlCls respondsToSelector:@selector(sharedHUDController)]
+                    ? [hudCtrlCls sharedHUDController] : nil;
+                if (ringerHUDCls && hudCtrl) {
+                    id hud = [[ringerHUDCls alloc] init];
+                    if ([hud respondsToSelector:@selector(setSilent:)]) {
+                        [(LM18SBRingerHUDViewProxy *)hud setSilent:enabled];
+                    }
+                    if ([hudCtrl respondsToSelector:@selector(presentHUDView:autoDismissWithDelay:)]) {
+                        [(LM18SBHUDControllerProxy *)hudCtrl presentHUDView:hud autoDismissWithDelay:1.5];
+                    } else if ([hudCtrl respondsToSelector:@selector(presentHUDView:)]) {
+                        [(LM18SBHUDControllerProxy *)hudCtrl presentHUDView:hud];
+                    }
+                }
             }
             break;
         }

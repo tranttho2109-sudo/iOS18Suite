@@ -1,16 +1,11 @@
 #import "LM18ControlCenterServices.inc"
 
 static CFTimeInterval gLM18ControlCenterVolumeHUDUntil;
-static CFTimeInterval gLM18ControlCenterRingerHUDUntil;
 
 static BOOL LM18ShouldSuppressControlCenterVolumeHUD(id view) {
-    CFTimeInterval now = CACurrentMediaTime();
-    Class ringerClass = NSClassFromString(@"SBRingerHUDView");
-    if (gLM18ControlCenterRingerHUDUntil > now && ringerClass && [view isKindOfClass:ringerClass]) {
-        return YES;
-    }
-    if (gLM18ControlCenterVolumeHUDUntil <= now) return NO;
+    if (gLM18ControlCenterVolumeHUDUntil <= CACurrentMediaTime()) return NO;
     Class volumeClass = NSClassFromString(@"SBVolumeHUDView");
+    Class ringerClass = NSClassFromString(@"SBRingerHUDView");
     return volumeClass && [view isKindOfClass:volumeClass] && (!ringerClass || ![view isKindOfClass:ringerClass]);
 }
 
@@ -541,8 +536,9 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
         CGFloat height = roundf(rect.size.height * self.value);
         CGFloat fillTop = rect.size.height - height;
         self.fill.frame = CGRectMake(0.0f, fillTop, rect.size.width, height);
-        CGFloat glyphBottom = self.wideTrack ? 35.0f : 32.0f;
-        self.glyph.frame = CGRectMake(0.0f, rect.size.height - glyphBottom, rect.size.width, 24.0f);
+        CGFloat glyphH = self.wideTrack ? 30.0f : 24.0f;
+        CGFloat glyphBottom = self.wideTrack ? 39.0f : 32.0f;
+        self.glyph.frame = CGRectMake(0.0f, rect.size.height - glyphBottom, rect.size.width, glyphH);
         self.filledGlyph.frame = CGRectOffset(self.glyph.frame, 0.0f, -fillTop);
     } else {
         self.fill.frame = CGRectMake(0.0f, 0.0f, roundf(rect.size.width * self.value), rect.size.height);
@@ -836,7 +832,7 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
     airBadge.userInteractionEnabled = NO;
     UIImageView *airIcon = [[UIImageView alloc] initWithFrame:airBadge.bounds];
     airIcon.contentMode = UIViewContentModeCenter;
-    airIcon.image = LM18DrawControlIcon(LM18ControlIconAirPlay, 15.0f, [UIColor whiteColor]);
+    airIcon.image = LM18DrawControlIcon(LM18ControlIconAirPlay, 18.0f, [UIColor whiteColor]);
     [airBadge addSubview:airIcon];
     [card addSubview:airBadge];
 
@@ -1011,11 +1007,11 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
         // Column 1: Connectivity 2x2 + Rotation/Silent + Focus Pill
         CGFloat col1W = 120.0f;
         NSArray *connBtns = [self addConnectivitySquareAt:CGRectMake(padX, 46.0f, col1W, 120.0f)];
-        UIButton *rotation = [self makeControlAt:CGRectMake(padX, 174.0f, 54.0f, 50.0f) icon:LM18ControlIconRotation size:22.0f
+        UIButton *rotation = [self makeControlAt:CGRectMake(padX, 174.0f, 54.0f, 50.0f) icon:LM18ControlIconRotation size:26.0f
                                          title:LM18ControlText(@"Kh\u00f3a xoay", @"Rotation") control:LM18ControlRotation showsTitle:NO];
-        UIButton *silent = [self makeControlAt:CGRectMake(padX + 66.0f, 174.0f, 54.0f, 50.0f) icon:LM18ControlIconBell size:22.0f
+        UIButton *silent = [self makeControlAt:CGRectMake(padX + 66.0f, 174.0f, 54.0f, 50.0f) icon:LM18ControlIconBell size:26.0f
                                        title:LM18ControlText(@"Im l\u1eb7ng", @"Silent") control:LM18ControlSilent showsTitle:NO];
-        UIButton *quiet = [self makeControlAt:CGRectMake(padX, 232.0f, col1W, 44.0f) icon:LM18ControlIconMoon size:22.0f
+        UIButton *quiet = [self makeControlAt:CGRectMake(padX, 232.0f, col1W, 44.0f) icon:LM18ControlIconMoon size:25.0f
                                       title:LM18ControlText(@"T\u1eadp trung", @"Focus") control:LM18ControlDoNotDisturb showsTitle:YES];
         quiet.layer.cornerRadius = 22.0f;
 
@@ -1027,13 +1023,13 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
         CGFloat qD = 44.0f;
         CGFloat qGap = floorf((col2W - 4.0f * qD) / 3.0f);
         CGFloat qY = 196.0f;
-        UIButton *torch = [self makeControlAt:CGRectMake(col2X, qY, qD, qD) icon:LM18ControlIconFlashlight size:21.0f
+        UIButton *torch = [self makeControlAt:CGRectMake(col2X, qY, qD, qD) icon:LM18ControlIconFlashlight size:25.0f
                                       title:LM18ControlText(@"\u0110\u00e8n pin", @"Flashlight") control:LM18ControlFlashlight showsTitle:NO];
-        [self makeControlAt:CGRectMake(col2X + (qD + qGap), qY, qD, qD) icon:LM18ControlIconAlarm size:21.0f
+        [self makeControlAt:CGRectMake(col2X + (qD + qGap), qY, qD, qD) icon:LM18ControlIconAlarm size:25.0f
                       title:LM18ControlText(@"B\u00e1o th\u1ee9c", @"Clock") control:LM18ControlAlarm showsTitle:NO];
-        [self makeControlAt:CGRectMake(col2X + 2.0f * (qD + qGap), qY, qD, qD) icon:LM18ControlIconCalculator size:21.0f
+        [self makeControlAt:CGRectMake(col2X + 2.0f * (qD + qGap), qY, qD, qD) icon:LM18ControlIconCalculator size:24.0f
                       title:LM18ControlText(@"M\u00e1y t\u00ednh", @"Calculator") control:LM18ControlCalculator showsTitle:NO];
-        [self makeControlAt:CGRectMake(col2X + 3.0f * (qD + qGap), qY, qD, qD) icon:LM18ControlIconCamera size:21.0f
+        [self makeControlAt:CGRectMake(col2X + 3.0f * (qD + qGap), qY, qD, qD) icon:LM18ControlIconCamera size:25.0f
                       title:@"Camera" control:LM18ControlCamera showsTitle:NO];
 
         NSMutableArray *allSwitches = [NSMutableArray arrayWithArray:connBtns];
@@ -1043,25 +1039,25 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
         [allSwitches addObject:torch];
         self.switchButtons = allSwitches;
 
-        // Column 3: Plump Vertical Volume (left) & Brightness (right) Sliders
+        // Column 3: Plump Vertical Brightness (left) & Volume (right) Sliders
         CGFloat col3X = col2X + col2W + 10.0f;
         CGFloat sW = 54.0f;
         CGFloat sH = 230.0f;
-        self.volume = [[LM18ControlSlider alloc] initWithFrame:CGRectMake(col3X, 46.0f, sW, sH)
-                                                     vertical:YES icon:LM18DrawControlIcon(LM18ControlIconVolume, 23.0f, nil)
-                                                   filledIcon:LM18DrawControlIcon(LM18ControlIconVolume, 23.0f, filledVolume)];
-        self.brightness = [[LM18ControlSlider alloc] initWithFrame:CGRectMake(col3X + sW + 12.0f, 46.0f, sW, sH)
-                                                         vertical:YES icon:LM18DrawControlIcon(LM18ControlIconBrightness, 23.0f, sun)
-                                                       filledIcon:LM18DrawControlIcon(LM18ControlIconBrightness, 23.0f, filledSun)];
-        self.volume.wideTrack = YES;
+        self.brightness = [[LM18ControlSlider alloc] initWithFrame:CGRectMake(col3X, 46.0f, sW, sH)
+                                                         vertical:YES icon:LM18DrawControlIcon(LM18ControlIconBrightness, 27.0f, sun)
+                                                       filledIcon:LM18DrawControlIcon(LM18ControlIconBrightness, 27.0f, filledSun)];
+        self.volume = [[LM18ControlSlider alloc] initWithFrame:CGRectMake(col3X + sW + 12.0f, 46.0f, sW, sH)
+                                                     vertical:YES icon:LM18DrawControlIcon(LM18ControlIconVolume, 26.0f, nil)
+                                                   filledIcon:LM18DrawControlIcon(LM18ControlIconVolume, 26.0f, filledVolume)];
         self.brightness.wideTrack = YES;
-        self.volume.accessibilityLabel = volumeLabel;
+        self.volume.wideTrack = YES;
         self.brightness.accessibilityLabel = brightnessLabel;
+        self.volume.accessibilityLabel = volumeLabel;
         [self.brightness addTarget:self action:@selector(onBrightness:) forControlEvents:UIControlEventValueChanged];
         [self.brightness addTarget:self action:@selector(onBrightnessEnd:) forControlEvents:UIControlEventEditingDidEnd];
         [self.volume addTarget:self action:@selector(onVolume:) forControlEvents:UIControlEventValueChanged];
-        [self.controls addSubview:self.volume];
         [self.controls addSubview:self.brightness];
+        [self.controls addSubview:self.volume];
 
         UIButton *dismiss = [UIButton buttonWithType:UIButtonTypeCustom];
         dismiss.frame = CGRectMake(0.0f, height - 34.0f, width, 34.0f);
@@ -1189,45 +1185,45 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
         NSArray *connBtns = [self addConnectivitySquareAt:CGRectMake(col1, topY, halfWidth, halfWidth)];
         [self addSquareMusicCardAt:CGRectMake(col3, topY, halfWidth, halfWidth)];
 
-        // Middle Section: Left (Rotation + Silent, Focus pill) | Right (Plump Volume + Brightness Sliders)
+        // Middle Section: Left (Rotation + Silent, Focus pill) | Right (Plump Brightness + Volume Sliders)
         CGFloat midY = topY + halfWidth + 14.0f;
         CGFloat focusY = midY + unit + gap;
-        UIButton *rotation = [self makeControlAt:CGRectMake(col1, midY, unit, unit) icon:LM18ControlIconRotation size:27.0f
+        UIButton *rotation = [self makeControlAt:CGRectMake(col1, midY, unit, unit) icon:LM18ControlIconRotation size:32.0f
                                          title:LM18ControlText(@"Kh\u00f3a xoay", @"Rotation") control:LM18ControlRotation showsTitle:NO];
-        UIButton *silent = [self makeControlAt:CGRectMake(col2, midY, unit, unit) icon:LM18ControlIconBell size:26.0f
+        UIButton *silent = [self makeControlAt:CGRectMake(col2, midY, unit, unit) icon:LM18ControlIconBell size:31.0f
                                        title:LM18ControlText(@"Im l\u1eb7ng", @"Silent") control:LM18ControlSilent showsTitle:NO];
-        UIButton *quiet = [self makeControlAt:CGRectMake(col1, focusY, halfWidth, unit) icon:LM18ControlIconMoon size:26.0f
+        UIButton *quiet = [self makeControlAt:CGRectMake(col1, focusY, halfWidth, unit) icon:LM18ControlIconMoon size:30.0f
                                       title:LM18ControlText(@"T\u1eadp trung", @"Focus") control:LM18ControlDoNotDisturb showsTitle:YES];
         quiet.layer.cornerRadius = unit * 0.5f;
-        quiet.contentEdgeInsets = UIEdgeInsetsMake(0.0f, 13.0f, 0.0f, 12.0f);
-        quiet.titleEdgeInsets = UIEdgeInsetsMake(0.0f, 9.0f, 0.0f, -9.0f);
+        quiet.contentEdgeInsets = UIEdgeInsetsMake(0.0f, 12.0f, 0.0f, 12.0f);
+        quiet.titleEdgeInsets = UIEdgeInsetsMake(0.0f, 8.0f, 0.0f, -8.0f);
         quiet.titleLabel.font = [UIFont boldSystemFontOfSize:13.0f];
 
-        self.volume = [[LM18ControlSlider alloc] initWithFrame:CGRectMake(col3, midY, unit, halfWidth)
-                                                     vertical:YES icon:LM18DrawControlIcon(LM18ControlIconVolume, 24.0f, nil)
-                                                   filledIcon:LM18DrawControlIcon(LM18ControlIconVolume, 24.0f, filledVolume)];
-        self.brightness = [[LM18ControlSlider alloc] initWithFrame:CGRectMake(col4, midY, unit, halfWidth)
-                                                         vertical:YES icon:LM18DrawControlIcon(LM18ControlIconBrightness, 25.0f, sun)
-                                                       filledIcon:LM18DrawControlIcon(LM18ControlIconBrightness, 25.0f, filledSun)];
-        self.volume.wideTrack = YES;
+        self.brightness = [[LM18ControlSlider alloc] initWithFrame:CGRectMake(col3, midY, unit, halfWidth)
+                                                         vertical:YES icon:LM18DrawControlIcon(LM18ControlIconBrightness, 29.0f, sun)
+                                                       filledIcon:LM18DrawControlIcon(LM18ControlIconBrightness, 29.0f, filledSun)];
+        self.volume = [[LM18ControlSlider alloc] initWithFrame:CGRectMake(col4, midY, unit, halfWidth)
+                                                     vertical:YES icon:LM18DrawControlIcon(LM18ControlIconVolume, 28.0f, nil)
+                                                   filledIcon:LM18DrawControlIcon(LM18ControlIconVolume, 28.0f, filledVolume)];
         self.brightness.wideTrack = YES;
-        self.volume.accessibilityLabel = volumeLabel;
+        self.volume.wideTrack = YES;
         self.brightness.accessibilityLabel = brightnessLabel;
+        self.volume.accessibilityLabel = volumeLabel;
         [self.brightness addTarget:self action:@selector(onBrightness:) forControlEvents:UIControlEventValueChanged];
         [self.brightness addTarget:self action:@selector(onBrightnessEnd:) forControlEvents:UIControlEventEditingDidEnd];
         [self.volume addTarget:self action:@selector(onVolume:) forControlEvents:UIControlEventValueChanged];
-        [self.controls addSubview:self.volume];
         [self.controls addSubview:self.brightness];
+        [self.controls addSubview:self.volume];
 
         // Bottom Row: 4 Circular Quick Actions (Flashlight, Clock/Alarm, Calculator, Camera)
         CGFloat botY = midY + halfWidth + 14.0f;
-        UIButton *torch = [self makeControlAt:CGRectMake(col1, botY, unit, unit) icon:LM18ControlIconFlashlight size:26.0f
+        UIButton *torch = [self makeControlAt:CGRectMake(col1, botY, unit, unit) icon:LM18ControlIconFlashlight size:31.0f
                                       title:LM18ControlText(@"\u0110\u00e8n pin", @"Flashlight") control:LM18ControlFlashlight showsTitle:NO];
-        [self makeControlAt:CGRectMake(col2, botY, unit, unit) icon:LM18ControlIconAlarm size:26.0f
+        [self makeControlAt:CGRectMake(col2, botY, unit, unit) icon:LM18ControlIconAlarm size:31.0f
                       title:LM18ControlText(@"B\u00e1o th\u1ee9c", @"Clock") control:LM18ControlAlarm showsTitle:NO];
-        [self makeControlAt:CGRectMake(col3, botY, unit, unit) icon:LM18ControlIconCalculator size:25.0f
+        [self makeControlAt:CGRectMake(col3, botY, unit, unit) icon:LM18ControlIconCalculator size:30.0f
                       title:LM18ControlText(@"M\u00e1y t\u00ednh", @"Calculator") control:LM18ControlCalculator showsTitle:NO];
-        [self makeControlAt:CGRectMake(col4, botY, unit, unit) icon:LM18ControlIconCamera size:26.0f
+        [self makeControlAt:CGRectMake(col4, botY, unit, unit) icon:LM18ControlIconCamera size:31.0f
                       title:@"Camera" control:LM18ControlCamera showsTitle:NO];
 
         NSMutableArray *allSwitches = [NSMutableArray arrayWithArray:connBtns];
@@ -1632,9 +1628,6 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
     }
     NSInteger state = [self stateForControl:control];
     if (state < 0) return;
-    if (control == LM18ControlSilent) {
-        gLM18ControlCenterRingerHUDUntil = CACurrentMediaTime() + 0.45;
-    }
     if (control == LM18ControlFlashlight) [self.delegate setTorchEnabled:(state == 0)];
     else [self.services setState:(state == 0) forControl:control];
     [self refreshSwitchButton:button];
@@ -1824,7 +1817,6 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
     [self.refreshTimer invalidate];
     self.refreshTimer = nil;
     gLM18ControlCenterVolumeHUDUntil = 0.0;
-    gLM18ControlCenterRingerHUDUntil = 0.0;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refreshAfterToggle) object:nil];
     [self setControlsRasterized:NO];
     self.window.hidden = YES;
