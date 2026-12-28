@@ -26,6 +26,7 @@
 // ============================================================================
 @interface SBApplication : NSObject
 - (NSString *)displayIdentifier;
+- (NSString *)displayName;
 - (BOOL)isRunning;
 @end
 
@@ -73,6 +74,7 @@ struct __GSEvent;
 - (NSString *)nowPlayingAlbum;
 - (SBApplication *)nowPlayingApplication;
 - (NSDictionary *)_nowPlayingInfo;
+- (void)setNowPlayingInfo:(id)info;
 - (void)_nowPlayingInfoChanged;
 - (void)_nowPlayingAppIsPlayingDidChange;
 - (float)volume;
@@ -301,17 +303,77 @@ struct __GSEvent;
 static BOOL gLM18SuppressUnlockSound = NO;
 
 typedef void (*LM18MRSetElapsedTimeFn)(double elapsedTime);
+typedef void (*LM18MRRegisterNotifsFn)(dispatch_queue_t queue);
+typedef void (*LM18MRGetNowPlayingInfoFn)(dispatch_queue_t queue, void (^completion)(CFDictionaryRef info));
+typedef void (*LM18MRGetIsPlayingFn)(dispatch_queue_t queue, void (^completion)(Boolean isPlaying));
+
+static NSDictionary *gLM18MRNowPlayingInfo = nil;
+static BOOL gLM18MRIsPlaying = NO;
+static CFAbsoluteTime gLM18MRReceivedAt = 0.0;
+static CFAbsoluteTime gLM18MRLastSyncAt = 0.0;
+
+static void *LM18MediaRemoteHandle(void) {
+    static BOOL opened = NO;
+    static void *handle = NULL;
+    if (!opened) {
+        opened = YES;
+        handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY);
+    }
+    return handle;
+}
+
 static void LM18TryMediaRemoteSetElapsedTime(double seconds) {
     static BOOL resolved = NO;
     static LM18MRSetElapsedTimeFn fn = NULL;
     if (!resolved) {
         resolved = YES;
-        void *handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY);
-        if (handle) {
-            fn = (LM18MRSetElapsedTimeFn)dlsym(handle, "MRMediaRemoteSetElapsedTime");
-        }
+        void *handle = LM18MediaRemoteHandle();
+        if (handle) fn = (LM18MRSetElapsedTimeFn)dlsym(handle, "MRMediaRemoteSetElapsedTime");
     }
     if (fn) fn(seconds);
+}
+
+static void LM18RegisterMediaRemoteNotifications(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    void *handle = LM18MediaRemoteHandle();
+    if (!handle) return;
+    LM18MRRegisterNotifsFn regFn = (LM18MRRegisterNotifsFn)dlsym(handle, "MRMediaRemoteRegisterForNowPlayingNotifications");
+    if (regFn) regFn(dispatch_get_main_queue());
+}
+
+static void LM18RequestMediaRemoteSync(BOOL force, void (^onUpdated)(void)) {
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (!force && (now - gLM18MRLastSyncAt) < 0.35) return;
+    gLM18MRLastSyncAt = now;
+
+    void *handle = LM18MediaRemoteHandle();
+    if (!handle) return;
+    static BOOL resolved = NO;
+    static LM18MRGetNowPlayingInfoFn getInfoFn = NULL;
+    static LM18MRGetIsPlayingFn getPlayFn = NULL;
+    if (!resolved) {
+        resolved = YES;
+        getInfoFn = (LM18MRGetNowPlayingInfoFn)dlsym(handle, "MRMediaRemoteGetNowPlayingInfo");
+        getPlayFn = (LM18MRGetIsPlayingFn)dlsym(handle, "MRMediaRemoteGetNowPlayingApplicationIsPlaying");
+    }
+    if (getInfoFn) {
+        getInfoFn(dispatch_get_main_queue(), ^(CFDictionaryRef cfInfo) {
+            NSDictionary *dict = cfInfo ? [NSDictionary dictionaryWithDictionary:(__bridge NSDictionary *)cfInfo] : nil;
+            gLM18MRNowPlayingInfo = (dict && dict.count > 0) ? dict : nil;
+            gLM18MRReceivedAt = CFAbsoluteTimeGetCurrent();
+            if (onUpdated) onUpdated();
+        });
+    }
+    if (getPlayFn) {
+        getPlayFn(dispatch_get_main_queue(), ^(Boolean playing) {
+            BOOL nextVal = (playing != 0);
+            BOOL changed = (nextVal != gLM18MRIsPlaying);
+            gLM18MRIsPlaying = nextVal;
+            if (changed && onUpdated) onUpdated();
+        });
+    }
 }
 
 // ============================================================================
@@ -3865,8 +3927,12 @@ static void P18AttachAndActivateOverlayIfNeeded(UIView *lv);
     [nc addObserver:self selector:@selector(onMediaNotification:) name:@"SBMediaNowPlayingChangedNotification" object:nil];
     [nc addObserver:self selector:@selector(onMediaNotification:) name:@"SBMediaNowPlayingAppChangedNotification" object:nil];
     [nc addObserver:self selector:@selector(onMediaNotification:) name:@"SBMediaNowPlayingPlaybackStateChangedNotification" object:nil];
+    [nc addObserver:self selector:@selector(onMediaNotification:) name:@"kMRMediaRemoteNowPlayingInfoDidChangeNotification" object:nil];
+    [nc addObserver:self selector:@selector(onMediaNotification:) name:@"kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification" object:nil];
+    [nc addObserver:self selector:@selector(onMediaNotification:) name:@"kMRMediaRemoteNowPlayingApplicationDidChangeNotification" object:nil];
     [nc addObserver:self selector:@selector(onMediaNotification:) name:MPMusicPlayerControllerNowPlayingItemDidChangeNotification object:nil];
     [nc addObserver:self selector:@selector(onMediaNotification:) name:MPMusicPlayerControllerPlaybackStateDidChangeNotification object:nil];
+    LM18RegisterMediaRemoteNotifications();
     [nc addObserver:self selector:@selector(onBatteryOrTimeNotification:) name:UIDeviceBatteryLevelDidChangeNotification object:nil];
     [nc addObserver:self selector:@selector(onBatteryOrTimeNotification:) name:UIDeviceBatteryStateDidChangeNotification object:nil];
     [nc addObserver:self selector:@selector(onBatteryOrTimeNotification:) name:UIApplicationSignificantTimeChangeNotification object:nil];
@@ -3901,6 +3967,9 @@ static void P18AttachAndActivateOverlayIfNeeded(UIView *lv);
 }
 
 - (void)onMediaNotification:(NSNotification *)note {
+    LM18RequestMediaRemoteSync(NO, ^{
+        [[LM18LockController sharedController] refreshNowPlayingAnimated:NO];
+    });
     [self refreshNowPlayingAnimated:YES];
 }
 
@@ -5506,22 +5575,40 @@ static UIImage *LM18ClearXIconImage(void) {
 }
 
 - (NSDictionary *)nowPlayingInfoFromMediaController:(SBMediaController *)mc {
-    if (!mc) return nil;
-    if ([mc respondsToSelector:@selector(_nowPlayingInfo)]) {
-        NSDictionary *d = [mc _nowPlayingInfo];
-        if ([d isKindOfClass:[NSDictionary class]]) return d;
+    NSDictionary *sbInfo = nil;
+    if (mc) {
+        if ([mc respondsToSelector:@selector(_nowPlayingInfo)]) {
+            NSDictionary *d = [mc _nowPlayingInfo];
+            if ([d isKindOfClass:[NSDictionary class]] && d.count > 0) sbInfo = d;
+        }
+        if (!sbInfo) {
+            @try {
+                id d = [mc valueForKey:@"_nowPlayingInfo"];
+                if ([d isKindOfClass:[NSDictionary class]] && [(NSDictionary *)d count] > 0) sbInfo = (NSDictionary *)d;
+            } @catch (NSException *e) {
+            }
+        }
     }
-    @try {
-        id d = [mc valueForKey:@"_nowPlayingInfo"];
-        if ([d isKindOfClass:[NSDictionary class]]) return (NSDictionary *)d;
-    } @catch (NSException *e) {
-    }
+    if (sbInfo && sbInfo.count > 0) return sbInfo;
+    if (gLM18MRNowPlayingInfo && gLM18MRNowPlayingInfo.count > 0) return gLM18MRNowPlayingInfo;
     return nil;
 }
 
 - (BOOL)hasActiveMediaSessionForController:(SBMediaController *)mc {
-    if (!mc) return NO;
+    if (gLM18MRIsPlaying) return YES;
+    if (!mc) return (gLM18MRNowPlayingInfo && gLM18MRNowPlayingInfo.count > 0);
     if ([mc respondsToSelector:@selector(isPlaying)] && [mc isPlaying]) return YES;
+    if ([mc respondsToSelector:@selector(hasTrack)] && [mc hasTrack]) return YES;
+    NSDictionary *info = [self nowPlayingInfoFromMediaController:mc];
+    if (info && info.count > 0) {
+        id rateObj = [info objectForKey:@"kMRMediaRemoteNowPlayingInfoPlaybackRate"];
+        if (!rateObj) rateObj = [info objectForKey:MPNowPlayingInfoPropertyPlaybackRate];
+        if ([rateObj isKindOfClass:[NSNumber class]] && [(NSNumber *)rateObj doubleValue] > 0.01) return YES;
+        id titleObj = [info objectForKey:@"kMRMediaRemoteNowPlayingInfoTitle"];
+        if (!titleObj) titleObj = [info objectForKey:MPMediaItemPropertyTitle];
+        if ([titleObj isKindOfClass:[NSString class]] && [(NSString *)titleObj length] > 0) return YES;
+    }
+    if ([mc respondsToSelector:@selector(nowPlayingTitle)] && [[mc nowPlayingTitle] length] > 0) return YES;
     SBApplication *app = [mc respondsToSelector:@selector(nowPlayingApplication)] ? [mc nowPlayingApplication] : nil;
     if (!app) return NO;
     if ([app respondsToSelector:@selector(isRunning)]) {
@@ -5539,7 +5626,12 @@ static UIImage *LM18ClearXIconImage(void) {
         }
     }
     if (appID.length > 0) return [appID isEqualToString:@"com.apple.mobileipod"];
+    // If MediaRemote/SBMediaController has non-iPod info or is playing from a 3rd-party app, don't hijack with paused iPod!
+    NSDictionary *info = [self nowPlayingInfoFromMediaController:mc];
     MPMusicPlayerController *ipod = [MPMusicPlayerController iPodMusicPlayer];
+    BOOL ipodPlaying = (ipod && ipod.playbackState == MPMusicPlaybackStatePlaying);
+    if (ipodPlaying) return YES;
+    if (info && info.count > 0) return NO;
     return (ipod && ipod.nowPlayingItem != nil);
 }
 
@@ -5548,6 +5640,18 @@ static UIImage *LM18NowPlayingArtwork(MPMediaItem *item, NSData *data) {
     UIImage *image = [artwork imageWithSize:CGSizeMake(200.0f, 200.0f)];
     if (image) return image;
     return data.length > 0 ? [UIImage imageWithData:data] : nil;
+}
+
+static UIImage *LM18ArtworkImageFromObject(id artworkObject) {
+    if (!artworkObject) return nil;
+    if ([artworkObject isKindOfClass:[UIImage class]]) return (UIImage *)artworkObject;
+    if ([artworkObject isKindOfClass:[NSData class]] && [(NSData *)artworkObject length] > 0) {
+        return [UIImage imageWithData:(NSData *)artworkObject];
+    }
+    if ([artworkObject isKindOfClass:[MPMediaItemArtwork class]]) {
+        return [(MPMediaItemArtwork *)artworkObject imageWithSize:CGSizeMake(200.0f, 200.0f)];
+    }
+    return nil;
 }
 
 - (void)updateNotificationCenterCardWithTitle:(NSString *)title
@@ -5608,10 +5712,18 @@ static UIImage *LM18NowPlayingArtwork(MPMediaItem *item, NSData *data) {
 
     BOOL isPlaying = NO;
     if (activeSession) {
-        if (mc && [mc respondsToSelector:@selector(isPlaying)]) {
-            isPlaying = [mc isPlaying];
-        } else if (ipod) {
-            isPlaying = (ipod.playbackState == MPMusicPlaybackStatePlaying);
+        if (mc && [mc respondsToSelector:@selector(isPlaying)] && [mc isPlaying]) {
+            isPlaying = YES;
+        } else if (gLM18MRIsPlaying) {
+            isPlaying = YES;
+        } else if (ipod && ipod.playbackState == MPMusicPlaybackStatePlaying) {
+            isPlaying = YES;
+        } else if (info) {
+            id rObj = [info objectForKey:@"kMRMediaRemoteNowPlayingInfoPlaybackRate"];
+            if (!rObj) rObj = [info objectForKey:MPNowPlayingInfoPropertyPlaybackRate];
+            if ([rObj isKindOfClass:[NSNumber class]] && [(NSNumber *)rObj doubleValue] > 0.01) {
+                isPlaying = YES;
+            }
         }
     }
 
@@ -5619,6 +5731,7 @@ static UIImage *LM18NowPlayingArtwork(MPMediaItem *item, NSData *data) {
     if (activeSession) {
         if (mc && [mc respondsToSelector:@selector(hasTrack)]) hasTrack = [mc hasTrack];
         if (!hasTrack && ipodItem != nil) hasTrack = YES;
+        if (!hasTrack && info && info.count > 0) hasTrack = YES;
     }
 
     NSString *title = nil;
@@ -5639,31 +5752,51 @@ static UIImage *LM18NowPlayingArtwork(MPMediaItem *item, NSData *data) {
 
     if (title.length == 0 && info) {
         id t = [info objectForKey:@"kMRMediaRemoteNowPlayingInfoTitle"];
+        if (!t) t = [info objectForKey:MPMediaItemPropertyTitle];
         if ([t isKindOfClass:[NSString class]]) title = (NSString *)t;
     }
     if (title.length == 0 && mc && [mc respondsToSelector:@selector(nowPlayingTitle)]) title = [mc nowPlayingTitle];
 
     if (artist.length == 0 && info) {
         id a = [info objectForKey:@"kMRMediaRemoteNowPlayingInfoArtist"];
+        if (!a) a = [info objectForKey:MPMediaItemPropertyArtist];
+        if (!a) a = [info objectForKey:@"kMRMediaRemoteNowPlayingInfoAlbum"];
+        if (!a) a = [info objectForKey:MPMediaItemPropertyAlbumTitle];
         if ([a isKindOfClass:[NSString class]]) artist = (NSString *)a;
     }
     if (artist.length == 0 && mc && [mc respondsToSelector:@selector(nowPlayingArtist)]) artist = [mc nowPlayingArtist];
 
+    // Fallback to playing app name (e.g. YouTube, Safari, Spotify, Zing MP3) if app doesn't publish title/artist
+    SBApplication *npApp = (mc && [mc respondsToSelector:@selector(nowPlayingApplication)]) ? [mc nowPlayingApplication] : nil;
+    NSString *npAppName = (npApp && [npApp respondsToSelector:@selector(displayName)]) ? [npApp displayName] : nil;
+    if (title.length == 0 && (isPlaying || hasTrack) && npAppName.length > 0) {
+        title = npAppName;
+    }
+    if (artist.length == 0 && npAppName.length > 0 && ![npAppName isEqualToString:title]) {
+        artist = npAppName;
+    }
+
     if (duration <= 0.0 && info) {
         id d = [info objectForKey:@"kMRMediaRemoteNowPlayingInfoDuration"];
+        if (!d) d = [info objectForKey:MPMediaItemPropertyPlaybackDuration];
         if ([d isKindOfClass:[NSNumber class]]) duration = [(NSNumber *)d doubleValue];
     }
 
     if (!ipodItem && info) {
         id e = [info objectForKey:@"kMRMediaRemoteNowPlayingInfoElapsedTime"];
+        if (!e) e = [info objectForKey:MPNowPlayingInfoPropertyElapsedPlaybackTime];
         if ([e isKindOfClass:[NSNumber class]]) elapsed = [(NSNumber *)e doubleValue];
         if (isPlaying) {
             id ts = [info objectForKey:@"kMRMediaRemoteNowPlayingInfoTimestamp"];
             id rateObj = [info objectForKey:@"kMRMediaRemoteNowPlayingInfoPlaybackRate"];
+            if (!rateObj) rateObj = [info objectForKey:MPNowPlayingInfoPropertyPlaybackRate];
             double rate = ([rateObj isKindOfClass:[NSNumber class]]) ? [(NSNumber *)rateObj doubleValue] : 1.0;
             if (rate <= 0.0) rate = 1.0;
             if ([ts isKindOfClass:[NSDate class]]) {
                 NSTimeInterval delta = [[NSDate date] timeIntervalSinceDate:(NSDate *)ts];
+                if (delta > 0.0 && delta < 86400.0) elapsed += delta * rate;
+            } else if (gLM18MRReceivedAt > 0.0) {
+                NSTimeInterval delta = CFAbsoluteTimeGetCurrent() - gLM18MRReceivedAt;
                 if (delta > 0.0 && delta < 86400.0) elapsed += delta * rate;
             }
         }
@@ -5672,26 +5805,36 @@ static UIImage *LM18NowPlayingArtwork(MPMediaItem *item, NSData *data) {
     if (title.length > 0) hasTrack = YES;
     BOOL shouldShow = hasTrack || isPlaying || (!showingCenter && !refreshControls && self.forceShowCard);
     NSData *artworkData = nil;
+    id rawArtworkObj = nil;
     NSString *trackKey = nil;
     if (shouldShow) {
-        id artworkObject = [info objectForKey:@"kMRMediaRemoteNowPlayingInfoArtworkData"];
-        if ([artworkObject isKindOfClass:[NSData class]]) artworkData = (NSData *)artworkObject;
+        rawArtworkObj = [info objectForKey:@"kMRMediaRemoteNowPlayingInfoArtworkData"];
+        if (!rawArtworkObj) rawArtworkObj = [info objectForKey:MPMediaItemPropertyArtwork];
+        if ([rawArtworkObj isKindOfClass:[NSData class]]) artworkData = (NSData *)rawArtworkObj;
+        NSUInteger artSig = artworkData.length;
+        if (artSig == 0 && rawArtworkObj) artSig = (NSUInteger)[rawArtworkObj hash];
         trackKey = [NSString stringWithFormat:@"%@|%@|%lu", title ? title : @"", artist ? artist : @"",
-                    (unsigned long)artworkData.length];
+                    (unsigned long)artSig];
     }
 
     if (refreshControls) {
         [self.controlCenter updateMusicWithTitle:title artist:artist trackKey:trackKey playing:isPlaying
                                         elapsed:elapsed duration:duration loadArtwork:^UIImage *{
-            return LM18NowPlayingArtwork(ipodItem, artworkData);
+            UIImage *img = LM18NowPlayingArtwork(ipodItem, artworkData);
+            return img ? img : LM18ArtworkImageFromObject(rawArtworkObj);
         }];
         return;
     }
 
     if (showingCenter) {
         if (shouldShow) {
+            NSData *ncArtData = artworkData;
+            if (!ncArtData && rawArtworkObj) {
+                UIImage *ai = LM18ArtworkImageFromObject(rawArtworkObj);
+                if (ai) ncArtData = UIImagePNGRepresentation(ai);
+            }
             [self updateNotificationCenterCardWithTitle:title artist:artist trackKey:trackKey item:ipodItem
-                                            artworkData:artworkData playing:isPlaying elapsed:elapsed duration:duration];
+                                            artworkData:ncArtData playing:isPlaying elapsed:elapsed duration:duration];
         } else if (self.notificationCenterCard && !self.notificationCenterCard.hidden
                    && CFAbsoluteTimeGetCurrent() >= self.trackChangeGraceUntil) {
             [self.notificationCenterCard updateIsPlaying:NO waveformAllowed:NO];
@@ -5716,6 +5859,7 @@ static UIImage *LM18NowPlayingArtwork(MPMediaItem *item, NSData *data) {
         if (![trackKey isEqualToString:self.lastTrackKey]) {
             self.lastTrackKey = trackKey;
             UIImage *artImg = LM18NowPlayingArtwork(ipodItem, artworkData);
+            if (!artImg) artImg = LM18ArtworkImageFromObject(rawArtworkObj);
             self.cachedArtwork = artImg;
             self.cachedArtBlur = artImg ? LM18BlurredImageFromImage(artImg, [UIScreen mainScreen].bounds.size) : nil;
             [self.cardView updateTitle:title artist:artist artwork:artImg];
@@ -5861,6 +6005,13 @@ static UIImage *LM18NowPlayingArtwork(MPMediaItem *item, NSData *data) {
         return;
     }
     [self.clockHeaderView updateClockAndDate];
+    if (!self.progressTimer && self.awayView && !self.passcodeActive && ![self isUnlockSuppressed]) {
+        SBMediaController *mc = [self mediaController];
+        BOOL playing = (mc && [mc respondsToSelector:@selector(isPlaying)]) ? [mc isPlaying] : NO;
+        if (playing || self.cardVisible) {
+            [self refreshNowPlayingAnimated:NO];
+        }
+    }
     static int widTickCount = 0;
     widTickCount++;
     if (widTickCount >= 5) {
@@ -5873,11 +6024,12 @@ static UIImage *LM18NowPlayingArtwork(MPMediaItem *item, NSData *data) {
 - (void)updateProgressTimerRunning:(BOOL)running {
     if (running) {
         if (!self.progressTimer) {
-            self.progressTimer = [NSTimer scheduledTimerWithTimeInterval:0.5
-                                                                  target:self
-                                                                selector:@selector(onProgressTick)
-                                                                userInfo:nil
-                                                                 repeats:YES];
+            self.progressTimer = [NSTimer timerWithTimeInterval:0.5
+                                                         target:self
+                                                       selector:@selector(onProgressTick)
+                                                       userInfo:nil
+                                                        repeats:YES];
+            [[NSRunLoop mainRunLoop] addTimer:self.progressTimer forMode:NSRunLoopCommonModes];
         }
     } else {
         [self.progressTimer invalidate];
@@ -6207,6 +6359,12 @@ static UIImage *LM18NowPlayingArtwork(MPMediaItem *item, NSData *data) {
     self.unlockSuppressUntil = 0.0;
     self.isCurtainUnlocking = NO;
     self.isScreenAwake = YES;
+    LM18RequestMediaRemoteSync(YES, ^{
+        LM18LockController *c = [LM18LockController sharedController];
+        if (c.isScreenAwake && c.awayView && !c.passcodeActive && ![c isUnlockSuppressed]) {
+            [c refreshNowPlayingAnimated:NO];
+        }
+    });
     if (!wasAwake && self.awayView) {
         [self attachToAwayView:self.awayView];
     } else {
@@ -6215,7 +6373,13 @@ static UIImage *LM18NowPlayingArtwork(MPMediaItem *item, NSData *data) {
         [self refreshNotificationTimestamps];
         if (self.awayView) [self layoutForAwayView:self.awayView];
         [self startClockTimer];
+        [self refreshNowPlayingAnimated:NO];
     }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.isScreenAwake && self.awayView && !self.passcodeActive && ![self isUnlockSuppressed]) {
+            [self refreshNowPlayingAnimated:NO];
+        }
+    });
 }
 
 - (void)handleScreenDim {
@@ -8472,6 +8636,8 @@ static NSString *LM18FrontMostBundleID(void) {
         [[LM18LockController sharedController] handleScreenDim];
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.10 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        BOOL stillDimmed = [self respondsToSelector:@selector(isDimmed)] ? [self isDimmed] : YES;
+        if (!stillDimmed) return;
         SBAwayView *av = [self respondsToSelector:@selector(awayView)] ? [self awayView] : nil;
         if (av) {
             [[LM18LockController sharedController] attachToAwayView:av];
@@ -8492,6 +8658,8 @@ static NSString *LM18FrontMostBundleID(void) {
             [[LM18LockController sharedController] handleScreenDim];
         }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.10 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            BOOL stillDimmed = [self respondsToSelector:@selector(isDimmed)] ? [self isDimmed] : YES;
+            if (!stillDimmed) return;
             SBAwayView *av = [self respondsToSelector:@selector(awayView)] ? [self awayView] : nil;
             if (av) {
                 [[LM18LockController sharedController] attachToAwayView:av];
@@ -8507,11 +8675,11 @@ static NSString *LM18FrontMostBundleID(void) {
     if ([ctrl isUnlockSuppressed]) return;
     if ([self respondsToSelector:@selector(isLocked)] && ![self isLocked]) return;
     [ctrl syncClockAndWidgetsNow];
+    [ctrl handleScreenWake];
     SBAwayView *av = [self respondsToSelector:@selector(awayView)] ? [self awayView] : nil;
     if (av) {
         [ctrl attachToAwayView:av];
     }
-    [ctrl handleScreenWake];
 }
 
 - (void)undimScreen {
@@ -8520,11 +8688,11 @@ static NSString *LM18FrontMostBundleID(void) {
     if ([ctrl isUnlockSuppressed]) return;
     if ([self respondsToSelector:@selector(isLocked)] && ![self isLocked]) return;
     [ctrl syncClockAndWidgetsNow];
+    [ctrl handleScreenWake];
     SBAwayView *av = [self respondsToSelector:@selector(awayView)] ? [self awayView] : nil;
     if (av) {
         [ctrl attachToAwayView:av];
     }
-    [ctrl handleScreenWake];
 }
 
 - (void)undimScreenWithDuration:(float)duration {
@@ -8533,11 +8701,11 @@ static NSString *LM18FrontMostBundleID(void) {
     if ([ctrl isUnlockSuppressed]) return;
     if ([self respondsToSelector:@selector(isLocked)] && ![self isLocked]) return;
     [ctrl syncClockAndWidgetsNow];
+    [ctrl handleScreenWake];
     SBAwayView *av = [self respondsToSelector:@selector(awayView)] ? [self awayView] : nil;
     if (av) {
         [ctrl attachToAwayView:av];
     }
-    [ctrl handleScreenWake];
 }
 
 - (void)dimScreen:(BOOL)dim {
@@ -8607,11 +8775,28 @@ static NSString *LM18FrontMostBundleID(void) {
 
 - (void)_nowPlayingInfoChanged {
     %orig;
+    LM18RequestMediaRemoteSync(NO, ^{
+        [[LM18LockController sharedController] refreshNowPlayingAnimated:NO];
+    });
     [[LM18LockController sharedController] refreshNowPlayingAnimated:YES];
 }
 
 - (void)_nowPlayingAppIsPlayingDidChange {
     %orig;
+    LM18RequestMediaRemoteSync(YES, ^{
+        [[LM18LockController sharedController] refreshNowPlayingAnimated:NO];
+    });
+    [[LM18LockController sharedController] refreshNowPlayingAnimated:YES];
+}
+
+- (void)setNowPlayingInfo:(id)info {
+    %orig;
+    if ([info isKindOfClass:[NSDictionary class]] && [(NSDictionary *)info count] > 0) {
+        gLM18MRNowPlayingInfo = [NSDictionary dictionaryWithDictionary:(NSDictionary *)info];
+        gLM18MRReceivedAt = CFAbsoluteTimeGetCurrent();
+    } else {
+        gLM18MRNowPlayingInfo = nil;
+    }
     [[LM18LockController sharedController] refreshNowPlayingAnimated:YES];
 }
 
