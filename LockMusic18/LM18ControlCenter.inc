@@ -1514,10 +1514,8 @@ static UIImage *LM18DrawChevronDownIcon(void) {
                     || !self.usingLiveBackdrop
                     || self.presentation == LM18ControlCenterDraggingClose
                     || (self.presentation == LM18ControlCenterSettling && self.progress == 0.0f)) return;
-                if (self.presentation == LM18ControlCenterRevealing) {
+                if (self.presentation == LM18ControlCenterRevealing || self.presentation == LM18ControlCenterSettling) {
                     [self applyLiveBackdropImage:blur animated:NO];
-                } else if (self.presentation == LM18ControlCenterSettling) {
-                    self.pendingLiveBackdropImage = blur;
                 } else if (self.presentation == LM18ControlCenterOpen) {
                     [self applyLiveBackdropImage:blur animated:YES];
                 }
@@ -1984,19 +1982,40 @@ static UIImage *LM18DrawChevronDownIcon(void) {
     }
     [self setControlsRasterized:YES];
     if (self.bottomEdgeMode) {
-        NSTimeInterval duration = open ? (0.24 + 0.14 * remaining) : (0.18 + 0.12 * remaining);
-        CAMediaTimingFunction *curve = open
-            ? [CAMediaTimingFunction functionWithControlPoints:0.16f :1.0f :0.30f :1.0f]
-            : [CAMediaTimingFunction functionWithControlPoints:0.30f :0.0f :0.24f :1.0f];
-        [CATransaction begin];
-        [CATransaction setAnimationTimingFunction:curve];
-        [UIView animateWithDuration:duration
-                              delay:0.0
-                            options:(UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction)
-                         animations:^{
-            self.progress = target;
-        } completion:complete];
-        [CATransaction commit];
+        NSTimeInterval duration = open ? (0.34 + 0.16 * remaining) : (0.26 + 0.14 * remaining);
+        if (open) {
+            // Smooth non-overshooting backdrop blur fade + gentle Apple spring overshoot on the drawer!
+            [UIView animateWithDuration:MIN(0.32, duration * 0.72)
+                                  delay:0.0
+                                options:(UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction)
+                             animations:^{
+                self.backdropImage.alpha = 1.0f;
+            } completion:nil];
+
+            [CATransaction begin];
+            [CATransaction setAnimationTimingFunction:
+                [CAMediaTimingFunction functionWithControlPoints:0.22f :1.12f :0.34f :1.0f]];
+            [UIView animateWithDuration:duration
+                                  delay:0.0
+                                options:(UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction)
+                             animations:^{
+                _progress = 1.0f;
+                self.controls.alpha = 1.0f;
+                self.controls.transform = CGAffineTransformIdentity;
+            } completion:complete];
+            [CATransaction commit];
+        } else {
+            [CATransaction begin];
+            [CATransaction setAnimationTimingFunction:
+                [CAMediaTimingFunction functionWithControlPoints:0.32f :0.0f :0.28f :1.0f]];
+            [UIView animateWithDuration:duration
+                                  delay:0.0
+                                options:(UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction)
+                             animations:^{
+                self.progress = 0.0f;
+            } completion:complete];
+            [CATransaction commit];
+        }
     } else {
         NSTimeInterval duration = open ? (0.24 + 0.18 * remaining) : (0.20 + 0.14 * remaining);
         LM18SmoothAnimate(duration, ^{
@@ -2007,7 +2026,25 @@ static UIImage *LM18DrawChevronDownIcon(void) {
 
 - (void)openAnimated {
     if ([self isVisible] || !LM18CanShowNotificationCenter()) return;
-    [self prepareReveal];
+    [self buildInterfaceIfNeeded];
+    if (LM18HasForegroundApp()) {
+        // Synchronously blur the tiny 40x60 live screen (~8ms) BEFORE showing the window
+        // so the app behind blurs smoothly right from frame 0 with zero delayed pop-in!
+        self.usingLiveBackdrop = YES;
+        self.liveBackdropGeneration++;
+        self.liveBackdropInFlight = NO;
+        CGImageRef screen = LM18CreateControlCenterScreenImage();
+        if (screen) {
+            UIImage *blur = LM18BlurredControlCenterBackdrop(screen, [UIScreen mainScreen].bounds.size);
+            CGImageRelease(screen);
+            self.pendingLiveBackdropImage = blur;
+        } else {
+            [self captureLiveBackdropForReveal];
+        }
+    } else {
+        self.usingLiveBackdrop = NO;
+        [self prepareCachedBackdropIfNeeded];
+    }
     [self beginRevealPresentationIfNeeded];
     [self settleOpen:YES velocity:0.0f];
 }

@@ -1312,13 +1312,13 @@ static void S6PlayHomeReturnZoomAnimation(void) {
         return;
     }
 
-    // Opened from Home Screen: cards glide smoothly in from the left edge!
+    // Opened from Home Screen: cards glide smoothly and gently in from the left edge!
     CGFloat slideX = -floorf((float)(w * 0.86f));
     self.cardsScrollView.transform = CGAffineTransformConcat(
         CGAffineTransformMakeScale(0.96f, 0.96f),
         CGAffineTransformMakeTranslation(slideX, 0.0f));
 
-    [UIView animateWithDuration:0.24
+    [UIView animateWithDuration:0.30
                           delay:0.0
                         options:(UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState)
                      animations:^{
@@ -1334,9 +1334,16 @@ static void S6PlayHomeReturnZoomAnimation(void) {
         }
     }];
 
-    S6SwitcherSlideAnimate(0.40, NO, ^{
+    [CATransaction begin];
+    [CATransaction setAnimationTimingFunction:
+        [CAMediaTimingFunction functionWithControlPoints:0.22f :0.94f :0.32f :1.0f]];
+    [UIView animateWithDuration:0.52
+                          delay:0.0
+                        options:(UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState)
+                     animations:^{
         self.cardsScrollView.transform = CGAffineTransformIdentity;
-    }, nil);
+    } completion:nil];
+    [CATransaction commit];
 }
 
 - (void)dismissToHome:(BOOL)goHome animated:(BOOL)animated completion:(void (^)(void))completion {
@@ -1371,7 +1378,7 @@ static void S6PlayHomeReturnZoomAnimation(void) {
     }
 
     CGFloat slideOutX = -floorf((float)(self.bounds.size.width * 0.90f));
-    [UIView animateWithDuration:0.28
+    [UIView animateWithDuration:0.34
                           delay:0.04
                         options:(UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState)
                      animations:^{
@@ -1380,7 +1387,7 @@ static void S6PlayHomeReturnZoomAnimation(void) {
         self.emptyLabel.alpha = 0.0f;
     } completion:nil];
 
-    S6SwitcherSlideAnimate(0.32, YES, ^{
+    S6SwitcherSlideAnimate(0.40, YES, ^{
         self.cardsScrollView.transform = CGAffineTransformConcat(
             CGAffineTransformMakeScale(0.96f, 0.96f),
             CGAffineTransformMakeTranslation(slideOutX, 0.0f));
@@ -1455,32 +1462,50 @@ static void S6PlayHomeReturnZoomAnimation(void) {
         S6ActivateApplication(targetApp);
     }
 
-    // Zoom selected card smoothly toward full screen while neighboring cards slide back left
+    // Mirror the exact in-app shrink animation in reverse:
+    // Keep selected card solid (alpha = 1) as it smoothly expands back to fullscreen (0.38s),
+    // while neighboring cards slide back left, then softly reveal the live app underneath!
     CGFloat w = self.bounds.size.width;
     CGFloat fullScale = (self.cardWidth > 1.0f) ? (w / self.cardWidth) : 1.55f;
     if (fullScale < 1.25f) fullScale = 1.25f;
     if (fullScale > 1.80f) fullScale = 1.80f;
+    CGFloat viewportMidX = self.cardsScrollView.contentOffset.x + w * 0.5f;
+    CGFloat dxCenter = viewportMidX - card.center.x;
     [self.cardsScrollView bringSubviewToFront:card];
-    S6SwitcherSlideAnimate(0.26, NO, ^{
-        card.transform = CGAffineTransformConcat(
-            CGAffineTransformMakeScale(fullScale, fullScale),
-            CGAffineTransformMakeTranslation(0.0f, -14.0f));
-        card.alpha = 0.0f;
+    card.alpha = 1.0f;
+
+    [UIView animateWithDuration:0.26
+                          delay:0.0
+                        options:(UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState)
+                     animations:^{
         self.backdropImageView.alpha = 0.0f;
         self.backdropVeilView.alpha = 0.0f;
+    } completion:nil];
+
+    S6SwitcherSlideAnimate(0.38, NO, ^{
+        card.transform = CGAffineTransformConcat(
+            CGAffineTransformMakeScale(fullScale, fullScale),
+            CGAffineTransformMakeTranslation(dxCenter, -14.0f));
         for (S6CardView *other in self.cardViews) {
             if (other != card) {
-                other.transform = CGAffineTransformConcat(other.transform, CGAffineTransformMakeTranslation(-w * 0.45f, 0.0f));
+                other.transform = CGAffineTransformConcat(other.transform, CGAffineTransformMakeTranslation(-w * 0.65f, 0.0f));
                 other.alpha = 0.0f;
             }
         }
     }, ^(BOOL finished) {
-        self.backdropImageView.image = nil;
-        if (self.onDidDismiss) {
-            void (^cb)(void) = self.onDidDismiss;
-            self.onDidDismiss = nil;
-            cb();
-        }
+        [UIView animateWithDuration:0.08
+                              delay:0.0
+                            options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{
+            card.alpha = 0.0f;
+        } completion:^(BOOL f2) {
+            self.backdropImageView.image = nil;
+            if (self.onDidDismiss) {
+                void (^cb)(void) = self.onDidDismiss;
+                self.onDidDismiss = nil;
+                cb();
+            }
+        }];
     });
 }
 
