@@ -4,9 +4,12 @@ typedef NS_ENUM(NSInteger, LM18Control) {
     LM18ControlAirplane,
     LM18ControlCellular,
     LM18ControlRotation,
+    LM18ControlSilent,
     LM18ControlDoNotDisturb,
     LM18ControlFlashlight,
     LM18ControlAlarm,
+    LM18ControlCalculator,
+    LM18ControlCamera,
     LM18ControlRespring,
     LM18ControlPower
 };
@@ -205,6 +208,12 @@ static SBOrientationLockManager *LM18OrientationManager(void) {
             if ([manager respondsToSelector:@selector(isLocked)]) return [manager isLocked];
             return -1;
         }
+        case LM18ControlSilent: {
+            Class mcCls = NSClassFromString(@"SBMediaController");
+            SBMediaController *mc = [mcCls respondsToSelector:@selector(sharedInstance)] ? [mcCls sharedInstance] : nil;
+            if (![mc respondsToSelector:@selector(isRingerMuted)] || ![mc respondsToSelector:@selector(setRingerMuted:)]) return -1;
+            return [mc isRingerMuted] ? 1 : 0;
+        }
         case LM18ControlDoNotDisturb: {
             if (self.quietModeState >= 0) return self.quietModeState;
             Class cls = NSClassFromString(@"SBBulletinSystemStateAdapter");
@@ -246,6 +255,14 @@ static SBOrientationLockManager *LM18OrientationManager(void) {
             SBOrientationLockManager *manager = LM18OrientationManager();
             if (enabled) [manager lock:UIInterfaceOrientationPortrait];
             else [manager unlock];
+            break;
+        }
+        case LM18ControlSilent: {
+            Class mcCls = NSClassFromString(@"SBMediaController");
+            SBMediaController *mc = [mcCls respondsToSelector:@selector(sharedInstance)] ? [mcCls sharedInstance] : nil;
+            if ([mc respondsToSelector:@selector(setRingerMuted:)]) {
+                [mc setRingerMuted:enabled];
+            }
             break;
         }
         case LM18ControlDoNotDisturb: {

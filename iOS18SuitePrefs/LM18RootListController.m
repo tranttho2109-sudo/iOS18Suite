@@ -272,6 +272,7 @@ static void LM18PrefsNotifySpringBoard(void) {
     [prefs setObject:@"sync" forKey:@"widgetColorPreset"];
     [prefs setObject:@"#FFFFFF" forKey:@"widgetCustomHex"];
     [prefs setObject:@"weatherRect" forKey:@"rightWidgetStyle"];
+    [prefs setObject:@"ios18Grid" forKey:@"controlCenterStyle"];
     [prefs writeToFile:kLM18PrefsPath atomically:YES];
 
     [self reloadSpecifiers];

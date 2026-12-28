@@ -63,6 +63,7 @@ struct __GSEvent;
 @interface SBMediaController : NSObject
 + (id)sharedInstance;
 - (BOOL)isRingerMuted;
+- (void)setRingerMuted:(BOOL)muted;
 - (BOOL)isPlaying;
 - (BOOL)hasTrack;
 - (BOOL)togglePlayPause;
@@ -1070,6 +1071,7 @@ static UIColor *gLM18WidgetColor = nil;
 static CGFloat gLM18ClockAlpha = 0.97f;
 static CGFloat gLM18ClockPlumpness = 0.0f;
 static BOOL gLM18UseCircleWidgets = NO;
+static BOOL gLM18UseGridControlCenter = YES;
 
 static UIColor *LM18ColorFromHexString(NSString *hex) {
     if (!hex || ![hex isKindOfClass:[NSString class]]) return nil;
@@ -1133,11 +1135,19 @@ static void LM18ReloadUserPreferences(void) {
 
     NSString *rightStyle = [prefs objectForKey:@"rightWidgetStyle"];
     gLM18UseCircleWidgets = ([rightStyle isKindOfClass:[NSString class]] && [rightStyle isEqualToString:@"twoCircles"]);
+
+    NSString *ccStyle = [prefs objectForKey:@"controlCenterStyle"];
+    gLM18UseGridControlCenter = !([ccStyle isKindOfClass:[NSString class]] && [ccStyle isEqualToString:@"classic"]);
 }
 
 static BOOL LM18ShouldUseCircleWidgets(void) {
     if (!gLM18ClockColor) LM18ReloadUserPreferences();
     return gLM18UseCircleWidgets;
+}
+
+static BOOL LM18ShouldUseGridControlCenter(void) {
+    if (!gLM18ClockColor) LM18ReloadUserPreferences();
+    return gLM18UseGridControlCenter;
 }
 
 static UIColor *LM18CurrentClockColor(CGFloat alphaMult) {
@@ -3224,6 +3234,8 @@ static void LM18Weather18UpdatedCallback(CFNotificationCenterRef center, void *o
 - (void)seekToFraction:(float)fraction duration:(double)duration;
 - (void)setTorchEnabled:(BOOL)enabled;
 - (void)openClockAlarm;
+- (void)openCalculator;
+- (void)openCamera;
 - (void)setControlCenterVolume:(float)volume;
 @end
 
@@ -3990,6 +4002,7 @@ static void P18AttachAndActivateOverlayIfNeeded(UIView *lv);
     [self.widgetsRowView refreshWidgets];
     [self.notificationCenterClock applyThemeColors];
     [self.notificationCenterWidgets refreshWidgets];
+    [self.controlCenter handlePreferencesChanged];
 }
 
 - (void)syncClockAndWidgetsNow {
@@ -6222,6 +6235,14 @@ static UIImage *LM18ArtworkImageFromObject(id artworkObject) {
 - (void)openClockAlarm {
     LM18PostAlarmRequest();
     [self launchBundleIdentifier:@"com.apple.mobiletimer"];
+}
+
+- (void)openCalculator {
+    [self launchBundleIdentifier:@"com.apple.calculator"];
+}
+
+- (void)openCamera {
+    [self launchBundleIdentifier:@"com.apple.camera"];
 }
 
 - (void)notifCardCellDidTap:(LM18NotifCardCell *)cell {

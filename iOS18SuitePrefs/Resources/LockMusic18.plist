@@ -162,6 +162,40 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
+			<string>Trung tâm điều khiển</string>
+			<key>footerText</key>
+			<string>Đổi ngay lập tức không cần Respring giữa bố cục lưới vuông iOS 18 (2 ô vuông kết nối/nhạc, nút im lặng, thanh trượt to, 4 nút nhanh) và kiểu cổ điển.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>defaults</key>
+			<string>com.solidglass.lockmusic18</string>
+			<key>key</key>
+			<string>controlCenterStyle</string>
+			<key>default</key>
+			<string>ios18Grid</string>
+			<key>label</key>
+			<string>Kiểu TT Điều khiển</string>
+			<key>PostNotification</key>
+			<string>com.solidglass.lockmusic18/prefsChanged</string>
+			<key>validValues</key>
+			<array>
+				<string>ios18Grid</string>
+				<string>classic</string>
+			</array>
+			<key>validTitles</key>
+			<array>
+				<string>Lưới vuông iOS 18 (Mới)</string>
+				<string>Cổ điển (Cũ)</string>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
 			<string>Màu chữ &amp; Icon Widget</string>
 			<key>footerText</key>
 			<string>Mặc định đồng bộ theo màu đồng hồ. Có thể chọn màu riêng cho widget pin, thời tiết và nhiệt độ.</string>
