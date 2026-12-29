@@ -30,7 +30,6 @@ static CFStringRef const kS6NotifyShowBar           = CFSTR("com.solidglass.swit
 static CFStringRef const kS6NotifyShowBarLandR      = CFSTR("com.solidglass.switcher6.showBarLandR");
 static CFStringRef const kS6NotifyShowBarLandL      = CFSTR("com.solidglass.switcher6.showBarLandL");
 static CFStringRef const kS6NotifyHideBar           = CFSTR("com.solidglass.switcher6.hideBar");
-static CFStringRef const kS6NotifyBottomCCOpen      = CFSTR("com.lockmusic18.bottomCCOpen");
 static BOOL gS6HomeBarEnabled = YES;
 static CFStringRef const kS6NotifyRestoreApp        = CFSTR("com.solidglass.switcher6.restoreApp");
 static CFStringRef const kS6NotifyRequestAppSnap    = CFSTR("com.solidglass.switcher6.reqSnap");
