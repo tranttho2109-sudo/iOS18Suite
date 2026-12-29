@@ -10,6 +10,8 @@
 		<string>PSLinkCell</string>
 		<key>detail</key>
 		<string>iOS18SuiteRootListController</string>
+		<key>icon</key>
+		<string>iOS18SuiteIcon.png</string>
 		<key>isController</key>
 		<true/>
 		<key>label</key>

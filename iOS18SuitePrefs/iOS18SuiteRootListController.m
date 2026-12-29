@@ -71,9 +71,9 @@ static NSString *const kIOS18SuitePrefsPath = @"/var/mobile/Library/Preferences/
 
 - (void)respringDevice {
     UIAlertView *av = [[UIAlertView alloc] initWithTitle:@"Respring SpringBoard?"
-                                                 message:@"\u00c1p d\u1ee5ng c\u00e1c c\u00f4ng t\u1eafc b\u1eadt/t\u1eaft m\u1edbi trong iOS18Suite."
+                                                 message:@"Apply updated iOS18Suite settings."
                                                 delegate:self
-                                       cancelButtonTitle:@"H\u1ee7y"
+                                       cancelButtonTitle:@"Cancel"
                                        otherButtonTitles:@"Respring", nil];
     [av show];
 }

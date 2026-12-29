@@ -65,19 +65,19 @@ static void HW18TodaySavePrefsRoot(NSDictionary *root) {
 }
 
 static NSString *HW18TodayTypeName(NSString *type) {
-    if ([type isEqualToString:@"weather"])  return @"Th\u1eddi ti\u1ebft";
-    if ([type isEqualToString:@"photo"])    return @"\u1ea2nh";
-    if ([type isEqualToString:@"calendar"]) return @"L\u1ecbch";
-    if ([type isEqualToString:@"battery"])  return @"Pin";
-    if ([type isEqualToString:@"music"])    return @"Nh\u1ea1c";
+    if ([type isEqualToString:@"weather"])  return @"Weather";
+    if ([type isEqualToString:@"photo"])    return @"Photo";
+    if ([type isEqualToString:@"calendar"]) return @"Calendar";
+    if ([type isEqualToString:@"battery"])  return @"Battery";
+    if ([type isEqualToString:@"music"])    return @"Music";
     return @"Widget";
 }
 
 static NSString *HW18TodayThemeName(NSString *theme) {
-    if ([theme isEqualToString:@"light"]) return @"S\u00e1ng";
-    if ([theme isEqualToString:@"dark"])  return @"T\u1ed1i";
-    if ([theme isEqualToString:@"glass"]) return @"K\u00ednh";
-    return @"T\u1ef1 \u0111\u1ed9ng";
+    if ([theme isEqualToString:@"light"]) return @"Light";
+    if ([theme isEqualToString:@"dark"])  return @"Dark";
+    if ([theme isEqualToString:@"glass"]) return @"Glass";
+    return @"Auto";
 }
 
 static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
@@ -131,7 +131,7 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
         }
     }
     NSString *tp = [self.widgetDict objectForKey:@"type"];
-    self.title = [NSString stringWithFormat:@"S\u1eeda %@", HW18TodayTypeName(tp)];
+    self.title = [NSString stringWithFormat:@"Edit %@", HW18TodayTypeName(tp)];
 }
 
 - (void)commitAndReload:(BOOL)reloadTable {
@@ -159,9 +159,9 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == 0) return @"C\u1ea5u h\u00ecnh Widget";
-    if (section == 1) return @"Th\u1ee9 t\u1ef1 hi\u1ec3n th\u1ecb";
-    if ([self isPhotoType] && section == 2) return @"\u1ea2nh hi\u1ec3n th\u1ecb";
+    if (section == 0) return @"Widget Settings";
+    if (section == 1) return @"Order";
+    if ([self isPhotoType] && section == 2) return @"Photo";
     return nil;
 }
 
@@ -169,7 +169,7 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
     if (indexPath.section == 0 && indexPath.row == 0) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        cell.textLabel.text = @"Hi\u1ec3n th\u1ecb Widget n\u00e0y";
+        cell.textLabel.text = @"Show Widget";
         UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectZero];
         id en = [self.widgetDict objectForKey:@"enabled"];
         sw.on = (en && [en respondsToSelector:@selector(boolValue)]) ? [en boolValue] : YES;
@@ -182,19 +182,19 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         if (indexPath.row == 1) {
-            cell.textLabel.text = @"Lo\u1ea1i Widget";
+            cell.textLabel.text = @"Widget Type";
             cell.detailTextLabel.text = HW18TodayTypeName([self.widgetDict objectForKey:@"type"]);
         } else if (indexPath.row == 2) {
-            cell.textLabel.text = @"K\u00edch th\u01b0\u1edbc";
+            cell.textLabel.text = @"Size";
             NSString *sz = [self.widgetDict objectForKey:@"size"];
             BOOL solo = [[self.widgetDict objectForKey:@"soloRow"] boolValue];
             if ([sz isEqualToString:@"2x2"]) {
-                cell.detailTextLabel.text = solo ? @"2\u00d72 (1 m\u00ecnh 1 h\u00e0ng)" : @"2\u00d72 (Gh\u00e9p 2 \u00f4/h\u00e0ng)";
+                cell.detailTextLabel.text = solo ? @"2\u00d72 (Solo Row)" : @"2\u00d72 (Paired)";
             } else {
-                cell.detailTextLabel.text = @"4\u00d72 (To\u00e0n h\u00e0ng)";
+                cell.detailTextLabel.text = @"4\u00d72 (Full Width)";
             }
         } else {
-            cell.textLabel.text = @"Giao di\u1ec7n";
+            cell.textLabel.text = @"Theme";
             cell.detailTextLabel.text = HW18TodayThemeName([self.widgetDict objectForKey:@"theme"]);
         }
         return cell;
@@ -204,10 +204,10 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         NSMutableArray *widgets = [self.prefsRoot objectForKey:@"widgets"];
         if (indexPath.row == 0) {
-            cell.textLabel.text = @"\u2191  \u0110\u01b0a l\u00ean tr\u00ean";
+            cell.textLabel.text = @"\u2191  Move Up";
             cell.textLabel.textColor = (self.widgetIndex > 0) ? [UIColor colorWithRed:0.0f green:0.45f blue:0.95f alpha:1.0f] : [UIColor grayColor];
         } else {
-            cell.textLabel.text = @"\u2193  \u0110\u01b0a xu\u1ed1ng d\u01b0\u1edbi";
+            cell.textLabel.text = @"\u2193  Move Down";
             cell.textLabel.textColor = (self.widgetIndex >= 0 && self.widgetIndex < (NSInteger)widgets.count - 1) ? [UIColor colorWithRed:0.0f green:0.45f blue:0.95f alpha:1.0f] : [UIColor grayColor];
         }
         return cell;
@@ -218,7 +218,7 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         NSString *p = [self.widgetDict objectForKey:@"photoPath"];
         UIImage *img = (p.length > 0) ? [UIImage imageWithContentsOfFile:p] : nil;
-        cell.textLabel.text = img ? @"\u0110\u1ed5i \u1ea3nh t\u1eeb Th\u01b0 vi\u1ec7n..." : @"Ch\u1ecdn \u1ea3nh t\u1eeb Th\u01b0 vi\u1ec7n...";
+        cell.textLabel.text = img ? @"Change Photo..." : @"Choose Photo...";
         if (img) {
             cell.imageView.image = HW18TodayResizeImage(img, 64.0f);
             cell.imageView.layer.cornerRadius = 6.0f;
@@ -231,7 +231,7 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
     delCell.textLabel.textAlignment = NSTextAlignmentCenter;
     delCell.textLabel.textColor = [UIColor colorWithRed:0.86f green:0.16f blue:0.16f alpha:1.0f];
     delCell.textLabel.font = [UIFont boldSystemFontOfSize:16.0f];
-    delCell.textLabel.text = @"X\u00f3a Widget n\u00e0y";
+    delCell.textLabel.text = @"Delete Widget";
     return delCell;
 }
 
@@ -246,29 +246,29 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
     if (!self.widgetDict) return;
 
     if (indexPath.section == 0 && indexPath.row == 1) {
-        UIActionSheet *as = [[UIActionSheet alloc] initWithTitle:@"Ch\u1ecdn lo\u1ea1i Widget"
+        UIActionSheet *as = [[UIActionSheet alloc] initWithTitle:@"Select Widget Type"
                                                         delegate:self
-                                               cancelButtonTitle:@"H\u1ee7y"
+                                               cancelButtonTitle:@"Cancel"
                                           destructiveButtonTitle:nil
-                                               otherButtonTitles:@"Th\u1eddi ti\u1ebft", @"Pin", @"L\u1ecbch", @"Nh\u1ea1c", @"\u1ea2nh", nil];
+                                               otherButtonTitles:@"Weather", @"Battery", @"Calendar", @"Music", @"Photo", nil];
         as.tag = 101;
         [as showInView:self.view];
     } else if (indexPath.section == 0 && indexPath.row == 2) {
-        UIActionSheet *as = [[UIActionSheet alloc] initWithTitle:@"Ch\u1ecdn k\u00edch th\u01b0\u1edbc"
+        UIActionSheet *as = [[UIActionSheet alloc] initWithTitle:@"Select Size"
                                                         delegate:self
-                                               cancelButtonTitle:@"H\u1ee7y"
+                                               cancelButtonTitle:@"Cancel"
                                           destructiveButtonTitle:nil
-                                               otherButtonTitles:@"2\u00d72 (Gh\u00e9p 2 \u00f4/h\u00e0ng)",
-                                                                 @"2\u00d72 (1 m\u00ecnh 1 h\u00e0ng)",
-                                                                 @"4\u00d72 (Ch\u1eef nh\u1eadt ngang)", nil];
+                                               otherButtonTitles:@"2\u00d72 (Paired)",
+                                                                 @"2\u00d72 (Solo Row)",
+                                                                 @"4\u00d72 (Full Width)", nil];
         as.tag = 102;
         [as showInView:self.view];
     } else if (indexPath.section == 0 && indexPath.row == 3) {
-        UIActionSheet *as = [[UIActionSheet alloc] initWithTitle:@"Ch\u1ecdn giao di\u1ec7n"
+        UIActionSheet *as = [[UIActionSheet alloc] initWithTitle:@"Select Theme"
                                                         delegate:self
-                                               cancelButtonTitle:@"H\u1ee7y"
+                                               cancelButtonTitle:@"Cancel"
                                           destructiveButtonTitle:nil
-                                               otherButtonTitles:@"T\u1ef1 \u0111\u1ed9ng", @"S\u00e1ng", @"T\u1ed1i", @"K\u00ednh", nil];
+                                               otherButtonTitles:@"Auto", @"Light", @"Dark", @"Glass", nil];
         as.tag = 103;
         [as showInView:self.view];
     } else if (indexPath.section == 1) {
@@ -416,22 +416,15 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == 0) return @"Today View (Vu\u1ed1t sang ph\u1ea3i)";
-    return @"Danh s\u00e1ch Widget (\u1ea4n \u0111\u1ec3 s\u1eeda / \u0111\u1ed5i th\u1ee9 t\u1ef1)";
-}
-
-- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0) {
-        return @"Thay trang Spotlight b\u00ean tr\u00e1i th\u00e0nh Today View iOS 18 kh\u00f4ng thanh t\u00ecm ki\u1ebfm. Hai widget 2\u00d72 li\u00ean ti\u1ebfp s\u1ebd t\u1ef1 x\u1ebfp c\u1ea1nh nhau tr\u00ean 1 h\u00e0ng. M\u1ecdi thay \u0111\u1ed5i \u00e1p d\u1ee5ng ngay kh\u00f4ng c\u1ea7n Respring.";
-    }
-    return nil;
+    if (section == 0) return @"Today View";
+    return @"Widgets";
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == 0 && indexPath.row == 0) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        cell.textLabel.text = @"B\u1eadt Today View iOS 18";
+        cell.textLabel.text = @"Enable Today View";
         UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectZero];
         id en = [self.prefsRoot objectForKey:@"enabled"];
         sw.on = (en && [en respondsToSelector:@selector(boolValue)]) ? [en boolValue] : YES;
@@ -445,7 +438,7 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
         cell.textLabel.textColor = [UIColor colorWithRed:0.0f green:0.45f blue:0.95f alpha:1.0f];
         cell.textLabel.font = [UIFont boldSystemFontOfSize:15.5f];
-        cell.textLabel.text = @"+ Th\u00eam Widget v\u00e0o Today View";
+        cell.textLabel.text = @"+ Add Widget";
         return cell;
     }
 
@@ -462,7 +455,7 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
     BOOL en = [[w objectForKey:@"enabled"] boolValue];
     BOOL solo = [[w objectForKey:@"soloRow"] boolValue];
     NSString *szLabel = [sz isEqualToString:@"2x2"]
-        ? (solo ? @"2\u00d72 (1 m\u00ecnh)" : @"2\u00d72")
+        ? (solo ? @"2\u00d72 (Solo)" : @"2\u00d72")
         : @"4\u00d72";
 
     cell.textLabel.text = [NSString stringWithFormat:@"%ld. %@", (long)(indexPath.row + 1), HW18TodayTypeName(tp)];
@@ -470,7 +463,7 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
     cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ \u00b7 %@ \u00b7 %@",
                                  szLabel,
                                  HW18TodayThemeName(th),
-                                 en ? @"\u0110ang b\u1eadt" : @"\u0110ang t\u1eaft"];
+                                 en ? @"On" : @"Off"];
     return cell;
 }
 
@@ -482,15 +475,15 @@ static UIImage *HW18TodayResizeImage(UIImage *src, CGFloat maxSide) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == 0 && indexPath.row == 1) {
-        UIActionSheet *as = [[UIActionSheet alloc] initWithTitle:@"Th\u00eam Widget v\u00e0o Today View"
+        UIActionSheet *as = [[UIActionSheet alloc] initWithTitle:@"Add Widget"
                                                         delegate:self
-                                               cancelButtonTitle:@"H\u1ee7y"
+                                               cancelButtonTitle:@"Cancel"
                                           destructiveButtonTitle:nil
-                                               otherButtonTitles:@"Th\u1eddi ti\u1ebft (4\u00d72)",
-                                                                 @"Pin (2\u00d72)",
-                                                                 @"L\u1ecbch (2\u00d72)",
-                                                                 @"Nh\u1ea1c (4\u00d72)",
-                                                                 @"\u1ea2nh (2\u00d72)",
+                                               otherButtonTitles:@"Weather (4\u00d72)",
+                                                                 @"Battery (2\u00d72)",
+                                                                 @"Calendar (2\u00d72)",
+                                                                 @"Music (4\u00d72)",
+                                                                 @"Photo (2\u00d72)",
                                                                  nil];
         [as showInView:self.view];
     } else if (indexPath.section == 1) {

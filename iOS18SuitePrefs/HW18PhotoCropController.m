@@ -46,7 +46,7 @@ static UIImage *HW18CropNormalizeImage(UIImage *src, CGFloat maxSide) {
         self.isWide = isWide;
         self.cancelBlock = cancelBlock;
         self.finishBlock = finishBlock;
-        self.title = isWide ? @"C\u0103n \u1ea3nh 4\u00d72" : @"C\u0103n \u1ea3nh 2\u00d72";
+        self.title = isWide ? @"Crop 4\u00d72 Photo" : @"Crop 2\u00d72 Photo";
     }
     return self;
 }
@@ -78,8 +78,8 @@ static UIImage *HW18CropNormalizeImage(UIImage *src, CGFloat maxSide) {
     self.hintLabel.textAlignment = NSTextAlignmentCenter;
     self.hintLabel.font = [UIFont boldSystemFontOfSize:13.0f];
     self.hintLabel.text = self.isWide
-        ? @"K\u00e9o & ph\u00f3ng to \u0111\u1ec3 c\u0103n khung 4\u00d72"
-        : @"K\u00e9o & ph\u00f3ng to \u0111\u1ec3 c\u0103n khung 2\u00d72";
+        ? @"Drag & zoom to frame 4\u00d72"
+        : @"Drag & zoom to frame 2\u00d72";
     [self.view addSubview:self.hintLabel];
 
     self.bottomBar = [[UIView alloc] initWithFrame:CGRectZero];
@@ -94,7 +94,7 @@ static UIImage *HW18CropNormalizeImage(UIImage *src, CGFloat maxSide) {
     UIButton *cancelBtn = [UIButton buttonWithType:UIButtonTypeCustom];
     cancelBtn.tag = 101;
     cancelBtn.titleLabel.font = [UIFont systemFontOfSize:16.5f];
-    [cancelBtn setTitle:@"H\u1ee7y" forState:UIControlStateNormal];
+    [cancelBtn setTitle:@"Cancel" forState:UIControlStateNormal];
     [cancelBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [cancelBtn addTarget:self action:@selector(onCancelTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.bottomBar addSubview:cancelBtn];
@@ -102,7 +102,7 @@ static UIImage *HW18CropNormalizeImage(UIImage *src, CGFloat maxSide) {
     UIButton *chooseBtn = [UIButton buttonWithType:UIButtonTypeCustom];
     chooseBtn.tag = 102;
     chooseBtn.titleLabel.font = [UIFont boldSystemFontOfSize:16.5f];
-    [chooseBtn setTitle:@"Ch\u1ecdn" forState:UIControlStateNormal];
+    [chooseBtn setTitle:@"Choose" forState:UIControlStateNormal];
     [chooseBtn setTitleColor:[UIColor colorWithRed:0.24f green:0.66f blue:1.0f alpha:1.0f] forState:UIControlStateNormal];
     [chooseBtn addTarget:self action:@selector(onChooseTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.bottomBar addSubview:chooseBtn];

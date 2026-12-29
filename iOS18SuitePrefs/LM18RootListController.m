@@ -123,7 +123,7 @@ static void LM18PrefsNotifySpringBoard(void) {
         self.previewDateLabel.textAlignment = NSTextAlignmentCenter;
         self.previewDateLabel.font = [UIFont fontWithName:@"HelveticaNeue-Medium" size:13.0f];
         if (!self.previewDateLabel.font) self.previewDateLabel.font = [UIFont boldSystemFontOfSize:13.0f];
-        self.previewDateLabel.text = @"Th\u1ee9 Hai, 7 th\u00e1ng 12";
+        self.previewDateLabel.text = @"Monday, Dec 7";
         [card addSubview:self.previewDateLabel];
 
         self.previewTimeView = [[UIImageView alloc] initWithFrame:CGRectZero];
@@ -136,7 +136,7 @@ static void LM18PrefsNotifySpringBoard(void) {
         self.previewWidgetLabel.textAlignment = NSTextAlignmentCenter;
         self.previewWidgetLabel.font = [UIFont fontWithName:@"HelveticaNeue-Bold" size:12.5f];
         if (!self.previewWidgetLabel.font) self.previewWidgetLabel.font = [UIFont boldSystemFontOfSize:12.5f];
-        self.previewWidgetLabel.text = @"79%   \u2022   T2   \u2022   28\u00b0";
+        self.previewWidgetLabel.text = @"79%   \u2022   Mon   \u2022   28\u00b0";
         [card addSubview:self.previewWidgetLabel];
 
         self.previewMetaLabel = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -198,9 +198,9 @@ static void LM18PrefsNotifySpringBoard(void) {
     NSString *rightStyle = [prefs objectForKey:@"rightWidgetStyle"];
     BOOL useCircles = ([rightStyle isKindOfClass:[NSString class]] && [rightStyle isEqualToString:@"twoCircles"]);
     self.previewWidgetLabel.text = useCircles
-        ? @"79%   \u2022   T2   \u2022   28\u00b0"
-        : @"79%   \u2022   22\u00b0 C\u00f3 m\u00e2y  C:22\u00b0 T:18\u00b0";
-    self.previewMetaLabel.text = [NSString stringWithFormat:@"\u0110\u1ed9 r\u00f5: %d%%   \u2022   \u0110\u1ed9 ph\u00ecnh: %d%%",
+        ? @"79%   \u2022   Mon   \u2022   28\u00b0"
+        : @"79%   \u2022   22\u00b0 Cloudy  H:22\u00b0 L:18\u00b0";
+    self.previewMetaLabel.text = [NSString stringWithFormat:@"Opacity: %d%%   \u2022   Weight: %d%%",
                                   (int)lroundf((float)(alpha * 100.0f)),
                                   (int)lroundf((float)(plump * 100.0f))];
 

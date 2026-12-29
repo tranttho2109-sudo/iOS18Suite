@@ -3567,6 +3567,204 @@ static void S6PostBottomCCGestureState(uint8_t phase, CGFloat distPt, CGFloat ve
 %end
 
 // ============================================================================
+// System-Wide iOS 18 Rounded Battery Icon for Foreground UIKit Apps
+// Adapts automatically to light/silver status bars (dark ink) vs dark/tinted
+// status bars (white ink), matching LockMusic18 on Home & Lock Screen.
+// ============================================================================
+static BOOL S6ImageUsesDarkInk(UIImage *img, int style) {
+    if (!img || !img.CGImage) return (style == 0);
+    const size_t w = 12;
+    const size_t h = 8;
+    uint8_t buf[w * h * 4];
+    memset(buf, 0, sizeof(buf));
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    if (!cs) return (style == 0);
+    CGContextRef ctx = CGBitmapContextCreate(buf, w, h, 8, w * 4, cs,
+                                             kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return (style == 0);
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationLow);
+    CGContextDrawImage(ctx, CGRectMake(0.0f, 0.0f, (CGFloat)w, (CGFloat)h), img.CGImage);
+    CGContextRelease(ctx);
+
+    float sumLuma = 0.0f;
+    float sumAlpha = 0.0f;
+    for (size_t i = 0; i < w * h; i++) {
+        uint8_t r = buf[i * 4 + 0];
+        uint8_t g = buf[i * 4 + 1];
+        uint8_t b = buf[i * 4 + 2];
+        uint8_t a = buf[i * 4 + 3];
+        if (a < 24) continue;
+        sumLuma += (0.299f * (float)r + 0.587f * (float)g + 0.114f * (float)b);
+        sumAlpha += (float)a;
+    }
+    if (sumAlpha < 1.0f) return (style == 0);
+    float avgLuma = sumLuma / sumAlpha;
+    float threshold = (style == 0) ? 0.58f : 0.45f;
+    return (avgLuma < threshold);
+}
+
+static int S6ReadBatteryPercentage(BOOL *outCharging, id fallbackItem) {
+    int pct = -1;
+    BOOL charging = NO;
+    if (fallbackItem) {
+        @try {
+            id capObj = [fallbackItem valueForKey:@"_capacity"];
+            if ([capObj isKindOfClass:[NSNumber class]]) {
+                int c = [(NSNumber *)capObj intValue];
+                if (c >= 0 && c <= 100) pct = c;
+            }
+            id stObj = [fallbackItem valueForKey:@"_state"];
+            if ([stObj isKindOfClass:[NSNumber class]]) {
+                int st = [(NSNumber *)stObj intValue];
+                if (st == 1 || st == 2) charging = YES;
+            }
+        } @catch (NSException *e) {
+        }
+    }
+    if (pct < 0) {
+        UIDevice *dev = [UIDevice currentDevice];
+        if (!dev.batteryMonitoringEnabled) dev.batteryMonitoringEnabled = YES;
+        float lvl = dev.batteryLevel;
+        pct = (lvl >= 0.0f) ? (int)lroundf(lvl * 100.0f) : 100;
+        if (!charging) {
+            charging = (dev.batteryState == UIDeviceBatteryStateCharging || dev.batteryState == UIDeviceBatteryStateFull);
+        }
+    }
+    if (outCharging) *outCharging = charging;
+    return MAX(0, MIN(100, pct));
+}
+
+static UIImage *S6StatusBarBatteryImage(int pct, BOOL charging, BOOL darkInk) {
+    static int gLastPct[2] = { -1, -1 };
+    static BOOL gLastCharging[2] = { NO, NO };
+    static UIImage *gCachedImg[2] = { nil, nil };
+
+    int slot = darkInk ? 1 : 0;
+    pct = MAX(0, MIN(100, pct));
+    if (gCachedImg[slot] && gLastPct[slot] == pct && gLastCharging[slot] == charging) {
+        return gCachedImg[slot];
+    }
+
+    CGSize sz = CGSizeMake(27.0f, 20.0f);
+    UIGraphicsBeginImageContextWithOptions(sz, NO, 0.0f);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+
+    CGRect bodyRect = CGRectMake(0.5f, 4.25f, 23.0f, 11.5f);
+    UIBezierPath *bodyPath = [UIBezierPath bezierPathWithRoundedRect:bodyRect cornerRadius:3.2f];
+
+    if (darkInk) {
+        [[UIColor colorWithWhite:0.0f alpha:0.06f] setFill];
+        [bodyPath fill];
+        [[UIColor colorWithWhite:0.0f alpha:0.46f] setStroke];
+    } else {
+        [[UIColor colorWithWhite:0.0f alpha:0.20f] setFill];
+        [bodyPath fill];
+        [[UIColor colorWithWhite:1.0f alpha:0.48f] setStroke];
+    }
+    bodyPath.lineWidth = 1.0f;
+    [bodyPath stroke];
+
+    CGRect nubRect = CGRectMake(24.5f, 8.0f, 1.5f, 4.0f);
+    UIBezierPath *nubPath = [UIBezierPath bezierPathWithRoundedRect:nubRect
+                                                  byRoundingCorners:(UIRectCornerTopRight | UIRectCornerBottomRight)
+                                                        cornerRadii:CGSizeMake(1.0f, 1.0f)];
+    [(darkInk ? [UIColor colorWithWhite:0.0f alpha:0.48f] : [UIColor colorWithWhite:1.0f alpha:0.50f]) setFill];
+    [nubPath fill];
+
+    CGRect innerTrack = CGRectInset(bodyRect, 2.0f, 2.0f);
+    CGFloat frac = (CGFloat)pct / 100.0f;
+    CGFloat fillW = MAX(2.0f, innerTrack.size.width * frac);
+    CGRect fillRect = CGRectMake(innerTrack.origin.x, innerTrack.origin.y, fillW, innerTrack.size.height);
+    UIBezierPath *fillPath = [UIBezierPath bezierPathWithRoundedRect:fillRect cornerRadius:1.6f];
+
+    if (charging) {
+        [[UIColor colorWithRed:0.20f green:0.84f blue:0.32f alpha:1.0f] setFill];
+    } else if (pct <= 20) {
+        [[UIColor colorWithRed:1.0f green:0.23f blue:0.19f alpha:1.0f] setFill];
+    } else if (darkInk) {
+        [[UIColor colorWithWhite:0.12f alpha:0.92f] setFill];
+    } else {
+        [[UIColor whiteColor] setFill];
+    }
+    [fillPath fill];
+
+    if (charging) {
+        CGFloat boltW = 5.6f;
+        CGFloat boltH = 9.4f;
+        CGFloat bx = bodyRect.origin.x + (bodyRect.size.width - boltW) * 0.5f;
+        CGFloat by = bodyRect.origin.y + (bodyRect.size.height - boltH) * 0.5f;
+        UIBezierPath *bolt = [UIBezierPath bezierPath];
+        [bolt moveToPoint:CGPointMake(bx + boltW * 0.64f, by)];
+        [bolt addLineToPoint:CGPointMake(bx, by + boltH * 0.56f)];
+        [bolt addLineToPoint:CGPointMake(bx + boltW * 0.46f, by + boltH * 0.56f)];
+        [bolt addLineToPoint:CGPointMake(bx + boltW * 0.34f, by + boltH)];
+        [bolt addLineToPoint:CGPointMake(bx + boltW, by + boltH * 0.42f)];
+        [bolt addLineToPoint:CGPointMake(bx + boltW * 0.54f, by + boltH * 0.42f)];
+        [bolt closePath];
+
+        CGContextSaveGState(ctx);
+        CGContextSetShadowWithColor(ctx, CGSizeMake(0.0f, 0.5f), 1.0f, [UIColor colorWithWhite:0.0f alpha:0.45f].CGColor);
+        [[UIColor whiteColor] setFill];
+        [bolt fill];
+        CGContextRestoreGState(ctx);
+    }
+
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+
+    gLastPct[slot] = pct;
+    gLastCharging[slot] = charging;
+    gCachedImg[slot] = img;
+    return img;
+}
+
+static int gS6StatusBarLastPct = -1;
+static BOOL gS6StatusBarLastChg = NO;
+
+%group AppStatusBarGroup
+
+%hook UIStatusBarBatteryItemView
+
+- (BOOL)updateForNewData:(id)data actions:(int)actions {
+    BOOL origChanged = %orig;
+    BOOL chg = NO;
+    int pct = S6ReadBatteryPercentage(&chg, self);
+    if (pct != gS6StatusBarLastPct || chg != gS6StatusBarLastChg) {
+        gS6StatusBarLastPct = pct;
+        gS6StatusBarLastChg = chg;
+        return YES;
+    }
+    return origChanged;
+}
+
+- (id)contentsImageForStyle:(int)style {
+    id origImg = %orig;
+    if (origImg && ![origImg isKindOfClass:[UIImage class]]) {
+        return origImg;
+    }
+    BOOL darkInk = S6ImageUsesDarkInk((UIImage *)origImg, style);
+    BOOL chg = NO;
+    int pct = S6ReadBatteryPercentage(&chg, self);
+    gS6StatusBarLastPct = pct;
+    gS6StatusBarLastChg = chg;
+    UIImage *pill = S6StatusBarBatteryImage(pct, chg, darkInk);
+    return pill ? pill : origImg;
+}
+
+- (BOOL)_needsAccessoryImage {
+    return NO;
+}
+
+- (CGFloat)extraRightPadding {
+    return 2.0f;
+}
+
+%end
+
+%end
+
+// ============================================================================
 // Process-Safe Constructor (SpringBoard vs Foreground UIKit Apps)
 // ============================================================================
 static BOOL IOS18SuiteModuleEnabled(NSString *key) {
@@ -3587,6 +3785,9 @@ static BOOL IOS18SuiteModuleEnabled(NSString *key) {
         // App Switcher cards (slide-from-left) are always integrated; enableSwitcher toggles the bottom Home Bar.
         %init(SpringBoardGroup);
     } else {
+        if (ccEnabled) {
+            %init(AppStatusBarGroup);
+        }
         if (hbEnabled) {
             %init(AppGestureGroup);
             dispatch_async(dispatch_get_main_queue(), ^{
