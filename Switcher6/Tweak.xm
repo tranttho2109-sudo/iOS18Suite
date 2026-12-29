@@ -2992,6 +2992,53 @@ static void S6AppRestoreDarwinCallback(CFNotificationCenterRef center,
     }
 }
 
+@interface UITouch (S6PrivatePhase)
+- (void)setPhase:(UITouchPhase)phase;
+@end
+
+static void S6CancelAppTouch(UITouch *touch, UIEvent *event) {
+    if (!touch) return;
+    NSArray *grs = [NSArray arrayWithArray:touch.gestureRecognizers];
+    for (UIGestureRecognizer *gr in grs) {
+        if (gr.enabled) {
+            gr.enabled = NO;
+            gr.enabled = YES;
+        }
+    }
+    UIView *v = touch.view;
+    while (v) {
+        if ([v isKindOfClass:[UIControl class]]) {
+            [(UIControl *)v cancelTrackingWithEvent:event];
+        }
+        if ([v isKindOfClass:[UIScrollView class]]) {
+            NSArray *svGrs = [NSArray arrayWithArray:v.gestureRecognizers];
+            for (UIGestureRecognizer *gr in svGrs) {
+                if (gr.enabled) {
+                    gr.enabled = NO;
+                    gr.enabled = YES;
+                }
+            }
+        }
+        v = v.superview;
+    }
+    if (touch.view && event) {
+        [touch.view touchesCancelled:[NSSet setWithObject:touch] withEvent:event];
+    }
+}
+
+static BOOL S6ReleaseCommittedAppTouch(UITouch *touch, UIEvent *event) {
+    S6CancelAppTouch(touch, event);
+    if (!touch) return YES;
+    if (touch.phase == UITouchPhaseCancelled) {
+        return NO;
+    }
+    if ([touch respondsToSelector:@selector(setPhase:)]) {
+        [touch setPhase:UITouchPhaseCancelled];
+        return NO;
+    }
+    return YES;
+}
+
 @implementation S6AppGestureController
 
 + (S6AppGestureController *)shared {
@@ -3110,22 +3157,7 @@ static void S6AppRestoreDarwinCallback(CFNotificationCenterRef center,
 }
 
 - (void)cancelAppTouch:(UITouch *)touch event:(UIEvent *)event {
-    if (!touch) return;
-    NSArray *grs = [NSArray arrayWithArray:touch.gestureRecognizers];
-    for (UIGestureRecognizer *gr in grs) {
-        if (gr.enabled) {
-            gr.enabled = NO;
-            gr.enabled = YES;
-        }
-    }
-    UIView *v = touch.view;
-    while (v) {
-        if ([v isKindOfClass:[UIControl class]]) {
-            [(UIControl *)v cancelTrackingWithEvent:event];
-            break;
-        }
-        v = v.superview;
-    }
+    S6CancelAppTouch(touch, event);
 }
 
 - (void)onHoldTimerFired {
@@ -3338,20 +3370,19 @@ static CGPoint S6PhysicalScreenPointForTouch(UITouch *t) {
                 if (!S6WriteCleanAppSnapshot(orient, YES)) {
                     S6PostCaptureForOrientation(orient);
                 }
-                [self cancelAppTouch:t event:event];
                 S6PostDarwin(kS6NotifyGoHome);
-                return YES;
+                return S6ReleaseCommittedAppTouch(t, event);
             }
             return NO; // Normal tap -> let app handle it
         }
         S6PostDarwin(kS6NotifyHideBar);
         if (wasHoldFired) {
             [self restoreWindowAnimated:NO];
-            return YES;
+            return S6ReleaseCommittedAppTouch(t, event);
         }
         if (t.phase == UITouchPhaseCancelled) {
             [self restoreWindowAnimated:YES];
-            return YES;
+            return S6ReleaseCommittedAppTouch(t, event);
         }
 
         BOOL isLand = UIInterfaceOrientationIsLandscape(orient);
@@ -3382,7 +3413,7 @@ static CGPoint S6PhysicalScreenPointForTouch(UITouch *t) {
                 }
             }
         }
-        return YES;
+        return S6ReleaseCommittedAppTouch(t, event);
     }
 
     return self.committed;
@@ -3434,6 +3465,7 @@ static void S6PostBottomCCGestureState(uint8_t phase, CGFloat distPt, CGFloat ve
 @interface S6BottomCCAppDetector : NSObject
 @property (nonatomic, assign) BOOL tracking;
 @property (nonatomic, assign) BOOL committed;
+@property (nonatomic, strong) UITouch *trackedTouch;
 @property (nonatomic, assign) CGPoint startVis;
 @property (nonatomic, assign) CGPoint lastVis;
 @property (nonatomic, assign) NSTimeInterval lastTime;
@@ -3449,26 +3481,31 @@ static void S6PostBottomCCGestureState(uint8_t phase, CGFloat distPt, CGFloat ve
 
 + (S6BottomCCAppDetector *)shared {
     static S6BottomCCAppDetector *inst = nil;
-    if (!inst) inst = [[S6BottomCCAppDetector alloc] init];
+    if (!inst) {
+        inst = [[S6BottomCCAppDetector alloc] init];
+        [[NSNotificationCenter defaultCenter] addObserver:inst
+                                                 selector:@selector(onAppDidEnterBackground)
+                                                     name:UIApplicationDidEnterBackgroundNotification
+                                                   object:nil];
+    }
     return inst;
+}
+
+- (void)onAppDidEnterBackground {
+    self.tracking = NO;
+    self.committed = NO;
+    self.trackedTouch = nil;
 }
 
 - (BOOL)handleEvent:(UIEvent *)event {
     if (!event || event.type != UIEventTypeTouches) return NO;
     NSSet *touches = [event allTouches];
-    if (touches.count != 1) {
-        if (self.committed) S6PostBottomCCGestureState(4, 0.0f, 0.0f);
-        self.tracking = NO;
-        self.committed = NO;
-        return NO;
-    }
-    UITouch *t = [touches anyObject];
-    if (!t || !t.window) return NO;
+    if (!touches || touches.count == 0) return NO;
 
-    if (t.phase == UITouchPhaseBegan) {
-        self.tracking = NO;
-        self.committed = NO;
-        self.velY = 0.0f;
+    if (!self.tracking) {
+        if (touches.count != 1) return NO;
+        UITouch *t = [touches anyObject];
+        if (!t || !t.window || t.phase != UITouchPhaseBegan) return NO;
         UIInterfaceOrientation ori = [[UIApplication sharedApplication] statusBarOrientation];
         CGPoint phys = S6PhysicalScreenPointForTouch(t);
         CGSize sb = [UIScreen mainScreen].bounds.size;
@@ -3476,6 +3513,9 @@ static void S6PostBottomCCGestureState(uint8_t phase, CGFloat distPt, CGFloat ve
         CGPoint vis = S6VisualPointFromPortraitPoint(phys, sb, ori, &visSize);
         if (vis.y >= visSize.height - 22.0f) {
             self.tracking = YES;
+            self.committed = NO;
+            self.trackedTouch = t;
+            self.velY = 0.0f;
             self.startVis = vis;
             self.lastVis = vis;
             self.lastTime = t.timestamp;
@@ -3486,7 +3526,27 @@ static void S6PostBottomCCGestureState(uint8_t phase, CGFloat distPt, CGFloat ve
         return NO;
     }
 
-    if (!self.tracking) return NO;
+    UITouch *t = self.trackedTouch;
+    if (!t || ![touches containsObject:t]) {
+        if (self.committed) {
+            S6PostBottomCCGestureState(4, 0.0f, 0.0f);
+            S6CancelAppTouch(t, event);
+        }
+        self.tracking = NO;
+        self.committed = NO;
+        self.trackedTouch = nil;
+        return NO;
+    }
+    if (touches.count != 1) {
+        if (self.committed) {
+            S6PostBottomCCGestureState(4, 0.0f, 0.0f);
+            S6CancelAppTouch(t, event);
+        }
+        self.tracking = NO;
+        self.committed = NO;
+        self.trackedTouch = nil;
+        return NO;
+    }
 
     CGPoint phys = S6PhysicalScreenPointForTouch(t);
     CGSize sb = [UIScreen mainScreen].bounds.size;
@@ -3506,10 +3566,12 @@ static void S6PostBottomCCGestureState(uint8_t phase, CGFloat distPt, CGFloat ve
         if (!self.committed) {
             if (dx > 24.0f && dx > dy * 1.15f) {
                 self.tracking = NO;
+                self.trackedTouch = nil;
                 return NO;
             }
             if (dy >= 10.0f && dy > dx * 1.20f) {
                 self.committed = YES;
+                S6CancelAppTouch(t, event);
                 S6PostBottomCCGestureState(1, MAX(0.0f, dy), self.velY);
                 self.lastPostTime = CACurrentMediaTime();
                 return YES;
@@ -3529,9 +3591,10 @@ static void S6PostBottomCCGestureState(uint8_t phase, CGFloat distPt, CGFloat ve
         CGFloat endVel = self.velY;
         self.tracking = NO;
         self.committed = NO;
+        self.trackedTouch = nil;
         if (wasCommitted) {
             S6PostBottomCCGestureState(3, MAX(0.0f, dy), endVel);
-            return YES;
+            return S6ReleaseCommittedAppTouch(t, event);
         }
         return NO;
     }
@@ -3540,9 +3603,10 @@ static void S6PostBottomCCGestureState(uint8_t phase, CGFloat distPt, CGFloat ve
         BOOL wasCommitted = self.committed;
         self.tracking = NO;
         self.committed = NO;
+        self.trackedTouch = nil;
         if (wasCommitted) {
             S6PostBottomCCGestureState(4, 0.0f, 0.0f);
-            return YES;
+            S6CancelAppTouch(t, event);
         }
         return NO;
     }

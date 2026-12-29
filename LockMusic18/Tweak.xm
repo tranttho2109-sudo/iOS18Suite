@@ -1853,15 +1853,16 @@ static UIImage *LM18PlaceholderArtworkImage(void) {
 }
 
 - (void)setAnimating:(BOOL)animating {
-    if (_animating == animating) return;
+    if (_animating == animating && (!animating || (self.animTimer && [self.animTimer isValid]))) return;
     _animating = animating;
     if (animating) {
         [self.animTimer invalidate];
-        self.animTimer = [NSTimer scheduledTimerWithTimeInterval:0.20
-                                                          target:self
-                                                        selector:@selector(onTick)
-                                                        userInfo:nil
-                                                         repeats:YES];
+        self.animTimer = [NSTimer timerWithTimeInterval:0.20
+                                                 target:self
+                                               selector:@selector(onTick)
+                                               userInfo:nil
+                                                repeats:YES];
+        [[NSRunLoop mainRunLoop] addTimer:self.animTimer forMode:NSRunLoopCommonModes];
         [self onTick];
     } else {
         [self.animTimer invalidate];
@@ -3378,6 +3379,7 @@ static void LM18Weather18UpdatedCallback(CFNotificationCenterRef center, void *o
 // State
 @property (nonatomic, assign) BOOL isExpanded;
 @property (nonatomic, assign) BOOL isScreenAwake;
+@property (nonatomic, assign) NSUInteger screenStateEpoch;
 @property (nonatomic, assign) BOOL isAdjustingLayout;
 @property (nonatomic, assign) BOOL isCurtainUnlocking;
 @property (nonatomic, assign) BOOL torchIsOn;
@@ -4110,6 +4112,40 @@ static void P18AttachAndActivateOverlayIfNeeded(UIView *lv);
                 [ctrl.controlCenter finishRevealAtDistance:MAX(0.0f, dist) velocity:vel];
             } else if (phase == 4) {
                 [ctrl.controlCenter cancelReveal];
+            }
+        });
+    }
+
+    static int sBlankedScreenToken = -1;
+    if (sBlankedScreenToken < 0) {
+        notify_register_dispatch("com.apple.springboard.hasBlankedScreen",
+                                 &sBlankedScreenToken,
+                                 dispatch_get_main_queue(),
+                                 ^(int tok) {
+            uint64_t blanked = 0;
+            if (notify_get_state(tok, &blanked) != NOTIFY_STATUS_OK) return;
+            LM18LockController *ctrl = [LM18LockController sharedController];
+            if (blanked != 0) {
+                if (ctrl.isScreenAwake) {
+                    [ctrl handleScreenDim];
+                }
+            } else {
+                if ([ctrl isUnlockSuppressed]) return;
+                Class awayCls = NSClassFromString(@"SBAwayController");
+                SBAwayController *ac = (awayCls && [awayCls respondsToSelector:@selector(sharedAwayControllerIfExists)])
+                    ? [awayCls sharedAwayControllerIfExists] : nil;
+                if (!ac) return;
+                if ([ac respondsToSelector:@selector(isLocked)] && ![ac isLocked]) return;
+                BOOL needsResume = !ctrl.isScreenAwake || !ctrl.clockTimer
+                    || (ctrl.cardVisible && ctrl.cardView.isPlaying
+                        && (!ctrl.progressTimer || !ctrl.cardView.waveformView.animating));
+                if (needsResume) {
+                    [ctrl handleScreenWake];
+                    SBAwayView *av = [ac respondsToSelector:@selector(awayView)] ? [ac awayView] : nil;
+                    if (av && ctrl.awayView != av) {
+                        [ctrl attachToAwayView:av];
+                    }
+                }
             }
         });
     }
@@ -6294,11 +6330,12 @@ static UIImage *LM18ArtworkImageFromObject(id artworkObject) {
 
 - (void)startClockTimer {
     if (!self.clockTimer && self.isScreenAwake) {
-        self.clockTimer = [NSTimer scheduledTimerWithTimeInterval:1.0
-                                                           target:self
-                                                         selector:@selector(onClockTick)
-                                                         userInfo:nil
-                                                          repeats:YES];
+        self.clockTimer = [NSTimer timerWithTimeInterval:1.0
+                                                  target:self
+                                                selector:@selector(onClockTick)
+                                                userInfo:nil
+                                                 repeats:YES];
+        [[NSRunLoop mainRunLoop] addTimer:self.clockTimer forMode:NSRunLoopCommonModes];
     }
 }
 
@@ -6313,11 +6350,17 @@ static UIImage *LM18ArtworkImageFromObject(id artworkObject) {
         return;
     }
     [self.clockHeaderView updateClockAndDate];
-    if (!self.progressTimer && self.awayView && !self.passcodeActive && ![self isUnlockSuppressed]) {
-        SBMediaController *mc = [self mediaController];
-        BOOL playing = (mc && [mc respondsToSelector:@selector(isPlaying)]) ? [mc isPlaying] : NO;
-        if (playing || self.cardVisible) {
-            [self refreshNowPlayingAnimated:NO];
+    if (self.awayView && !self.passcodeActive && ![self isUnlockSuppressed]) {
+        BOOL waveDead = (self.cardVisible && self.cardView && self.cardView.isPlaying
+                         && !self.cardView.hidden && !self.isExpanded
+                         && !self.cardView.waveformView.animating);
+        if (!self.progressTimer || waveDead) {
+            SBMediaController *mc = [self mediaController];
+            BOOL playing = ((mc && [mc respondsToSelector:@selector(isPlaying)]) ? [mc isPlaying] : NO)
+                || gLM18MRIsPlaying;
+            if (playing || self.cardVisible) {
+                [self refreshNowPlayingAnimated:NO];
+            }
         }
     }
     static int widTickCount = 0;
@@ -6672,6 +6715,8 @@ static UIImage *LM18ArtworkImageFromObject(id artworkObject) {
 
 - (void)handleScreenWake {
     BOOL wasAwake = self.isScreenAwake;
+    self.screenStateEpoch = self.screenStateEpoch + 1;
+    NSUInteger wakeEpoch = self.screenStateEpoch;
     self.unlockSuppressUntil = 0.0;
     self.isCurtainUnlocking = NO;
     self.isScreenAwake = YES;
@@ -6691,14 +6736,30 @@ static UIImage *LM18ArtworkImageFromObject(id artworkObject) {
         [self startClockTimer];
         [self refreshNowPlayingAnimated:NO];
     }
+    if (self.cardVisible && self.cardView && self.cardView.isPlaying && !self.cardView.hidden && !self.isExpanded) {
+        [self.cardView.waveformView setAnimating:YES];
+        [self updateProgressTimerRunning:YES];
+    }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self.isScreenAwake && self.awayView && !self.passcodeActive && ![self isUnlockSuppressed]) {
+        if (self.screenStateEpoch == wakeEpoch && self.isScreenAwake && self.awayView && !self.passcodeActive && ![self isUnlockSuppressed]) {
+            LM18RequestMediaRemoteSync(YES, ^{
+                LM18LockController *c = [LM18LockController sharedController];
+                if (c.screenStateEpoch == wakeEpoch && c.isScreenAwake && c.awayView && !c.passcodeActive && ![c isUnlockSuppressed]) {
+                    [c refreshNowPlayingAnimated:NO];
+                }
+            });
+            [self refreshNowPlayingAnimated:NO];
+        }
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.85 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.screenStateEpoch == wakeEpoch && self.isScreenAwake && self.awayView && !self.passcodeActive && ![self isUnlockSuppressed]) {
             [self refreshNowPlayingAnimated:NO];
         }
     });
 }
 
 - (void)handleScreenDim {
+    self.screenStateEpoch = self.screenStateEpoch + 1;
     [self closeNotificationCenterAnimated:NO];
     [self.controlCenter closeAnimated:NO];
     [self.controlCenter updateBottomEdgeGrabber];
@@ -6713,6 +6774,7 @@ static UIImage *LM18ArtworkImageFromObject(id artworkObject) {
 
 - (void)handleUnlockStarting {
     if (self.isCurtainUnlocking) return;
+    self.screenStateEpoch = self.screenStateEpoch + 1;
     self.unlockSuppressUntil = CFAbsoluteTimeGetCurrent() + 0.75;
     self.isScreenAwake = NO;
     self.forceShowCard = NO;
@@ -6746,6 +6808,7 @@ static UIImage *LM18ArtworkImageFromObject(id artworkObject) {
 - (void)handleUnlockCancelled {
     gLM18OpeningNotification = NO;
     self.pendingLaunchBundleID = nil;
+    self.screenStateEpoch = self.screenStateEpoch + 1;
     self.unlockSuppressUntil = 0.0;
     self.isCurtainUnlocking = NO;
     self.isScreenAwake = YES;
@@ -8967,43 +9030,49 @@ static NSString *LM18FrontMostBundleID(void) {
 
 - (void)lock {
     [[LM18FloatingBannerController sharedBanner] dismissAnimated:NO];
-    [[LM18LockController sharedController] handleScreenDim];
+    LM18LockController *ctrl = [LM18LockController sharedController];
+    [ctrl handleScreenDim];
     %orig;
     SBAwayView *avNow = [self respondsToSelector:@selector(awayView)] ? [self awayView] : nil;
     if (avNow) {
-        [[LM18LockController sharedController] attachToAwayView:avNow];
-        [[LM18LockController sharedController] handleScreenDim];
+        [ctrl attachToAwayView:avNow];
+        [ctrl handleScreenDim];
     }
+    NSUInteger dimEpoch = ctrl.screenStateEpoch;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.10 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        BOOL stillDimmed = [self respondsToSelector:@selector(isDimmed)] ? [self isDimmed] : YES;
+        if (ctrl.screenStateEpoch != dimEpoch || ctrl.isScreenAwake) return;
+        BOOL stillDimmed = [self respondsToSelector:@selector(isDimmed)] ? [self isDimmed] : NO;
         if (!stillDimmed) return;
         SBAwayView *av = [self respondsToSelector:@selector(awayView)] ? [self awayView] : nil;
         if (av) {
-            [[LM18LockController sharedController] attachToAwayView:av];
+            [ctrl attachToAwayView:av];
         }
-        [[LM18LockController sharedController] handleScreenDim];
+        [ctrl handleScreenDim];
     });
 }
 
 - (void)frontLocked:(BOOL)locked animate:(BOOL)animate automatically:(BOOL)automatically {
+    LM18LockController *ctrl = [LM18LockController sharedController];
     if (locked) {
-        [[LM18LockController sharedController] handleScreenDim];
+        [ctrl handleScreenDim];
     }
     %orig;
     if (locked) {
         SBAwayView *avNow = [self respondsToSelector:@selector(awayView)] ? [self awayView] : nil;
         if (avNow) {
-            [[LM18LockController sharedController] attachToAwayView:avNow];
-            [[LM18LockController sharedController] handleScreenDim];
+            [ctrl attachToAwayView:avNow];
+            [ctrl handleScreenDim];
         }
+        NSUInteger dimEpoch = ctrl.screenStateEpoch;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.10 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            BOOL stillDimmed = [self respondsToSelector:@selector(isDimmed)] ? [self isDimmed] : YES;
+            if (ctrl.screenStateEpoch != dimEpoch || ctrl.isScreenAwake) return;
+            BOOL stillDimmed = [self respondsToSelector:@selector(isDimmed)] ? [self isDimmed] : NO;
             if (!stillDimmed) return;
             SBAwayView *av = [self respondsToSelector:@selector(awayView)] ? [self awayView] : nil;
             if (av) {
-                [[LM18LockController sharedController] attachToAwayView:av];
+                [ctrl attachToAwayView:av];
             }
-            [[LM18LockController sharedController] handleScreenDim];
+            [ctrl handleScreenDim];
         });
     }
 }
