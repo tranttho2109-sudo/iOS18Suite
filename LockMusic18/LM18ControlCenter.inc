@@ -1874,7 +1874,6 @@ static UIImage *LM18DrawChevronDownIcon(void) {
     }
     self.controls.transform = CGAffineTransformMakeTranslation(0.0f, startShift);
     [self setControlsRasterized:YES];
-    if (self.bottomEdgeWindow) self.bottomEdgeWindow.hidden = YES;
     self.window.hidden = NO;
 }
 
@@ -1885,10 +1884,21 @@ static UIImage *LM18DrawChevronDownIcon(void) {
     }
     if (self.presentation == LM18ControlCenterRevealing) {
         CGFloat activeH = self.rotContainer ? self.rotContainer.bounds.size.height : self.window.bounds.size.height;
+        if (activeH < 100.0f) activeH = [UIScreen mainScreen].bounds.size.height;
         if (self.bottomEdgeMode) {
-            // Direct 1:1 bottom-up drawer tracking right under the user's finger (like iPhone 8 / SE!)
-            CGFloat rawTarget = MAX(0.0f, MIN(1.0f, distance / MAX(1.0f, activeH * 0.80f)));
-            self.progress = rawTarget;
+            // True 1:1 pixel-for-pixel tracking under the finger + gentle elastic rubber-band past the top!
+            if (distance > activeH) {
+                _progress = 1.0f;
+                self.backdropImage.alpha = 1.0f;
+                self.controls.alpha = 1.0f;
+                self.controls.transform = CGAffineTransformMakeTranslation(0.0f, -(distance - activeH) * 0.16f);
+            } else {
+                CGFloat clamped = MAX(0.0f, MIN(1.0f, distance / activeH));
+                _progress = clamped;
+                self.backdropImage.alpha = MIN(1.0f, clamped * 4.0f);
+                self.controls.alpha = 1.0f;
+                self.controls.transform = CGAffineTransformMakeTranslation(0.0f, (1.0f - clamped) * activeH);
+            }
             return;
         }
         CGFloat rawTarget = MAX(0.0f, MIN(1.0f, distance / MAX(1.0f, activeH * 0.62f)));
@@ -1985,6 +1995,7 @@ static UIImage *LM18DrawChevronDownIcon(void) {
         self.presentation = LM18ControlCenterOpen;
         [self setControlsRasterized:NO];
         self.controls.userInteractionEnabled = YES;
+        if (self.bottomEdgeWindow) self.bottomEdgeWindow.hidden = YES;
         if (self.usingLiveBackdrop && self.pendingLiveBackdropImage) {
             [self applyLiveBackdropImage:self.pendingLiveBackdropImage animated:YES];
         }
@@ -1993,7 +2004,7 @@ static UIImage *LM18DrawChevronDownIcon(void) {
         [self onRefresh:nil];
         self.refreshTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(onRefresh:) userInfo:nil repeats:YES];
     };
-    if (remaining <= 0.003f) {
+    if (remaining <= 0.003f && (!open || fabsf((float)self.controls.transform.ty) <= 0.5f)) {
         self.progress = target;
         complete(YES);
         return;
@@ -2080,7 +2091,11 @@ static UIImage *LM18DrawChevronDownIcon(void) {
         return self.presentation == LM18ControlCenterOpen && touch.view == self.controls;
     }
     if ([gestureRecognizer isKindOfClass:[UIPanGestureRecognizer class]] && gestureRecognizer.view == self.controls) {
-        if ([touch.view isKindOfClass:[UIControl class]] || [touch.view.superview isKindOfClass:[UIControl class]]) return NO;
+        UIView *v = touch.view;
+        while (v && v != self.controls) {
+            if ([v isKindOfClass:[LM18ControlSlider class]]) return NO;
+            v = v.superview;
+        }
     }
     return YES;
 }
@@ -2128,8 +2143,18 @@ static UIImage *LM18DrawChevronDownIcon(void) {
     CGFloat height = coordView.bounds.size.height;
     CGFloat offset = [pan translationInView:coordView].y;
     if (self.bottomEdgeMode) {
-        CGFloat rawTarget = MAX(0.0f, MIN(1.0f, 1.0f - offset / MAX(1.0f, height * 0.80f)));
-        self.progress = rawTarget;
+        if (offset < 0.0f) {
+            _progress = 1.0f;
+            self.backdropImage.alpha = 1.0f;
+            self.controls.alpha = 1.0f;
+            self.controls.transform = CGAffineTransformMakeTranslation(0.0f, offset * 0.16f);
+        } else {
+            CGFloat clamped = MAX(0.0f, MIN(1.0f, 1.0f - offset / MAX(1.0f, height)));
+            _progress = clamped;
+            self.backdropImage.alpha = MIN(1.0f, clamped * 4.0f);
+            self.controls.alpha = 1.0f;
+            self.controls.transform = CGAffineTransformMakeTranslation(0.0f, (1.0f - clamped) * height);
+        }
     } else {
         CGFloat rawTarget = MAX(0.0f, MIN(1.0f, 1.0f + offset / MAX(1.0f, height * 0.62f)));
         CFTimeInterval now = CACurrentMediaTime();

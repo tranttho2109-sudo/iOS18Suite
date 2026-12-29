@@ -4083,6 +4083,37 @@ static void P18AttachAndActivateOverlayIfNeeded(UIView *lv);
                                     NULL,
                                     CFNotificationSuspensionBehaviorDeliverImmediately);
 
+    static int sBottomCCGestureToken = -1;
+    if (sBottomCCGestureToken < 0) {
+        notify_register_dispatch("com.lockmusic18.bottomCCGesture",
+                                 &sBottomCCGestureToken,
+                                 dispatch_get_main_queue(),
+                                 ^(int tok) {
+            uint64_t state = 0;
+            if (notify_get_state(tok, &state) != NOTIFY_STATUS_OK) return;
+            uint8_t phase = (uint8_t)((state >> 60) & 0xFu);
+            int16_t dHalf = (int16_t)((state >> 44) & 0xFFFFu);
+            int16_t vRaw  = (int16_t)((state >> 28) & 0xFFFFu);
+            CGFloat dist = (CGFloat)dHalf * 0.5f;
+            CGFloat vel  = (CGFloat)vRaw;
+            if (!LM18UseBottomEdgeControlCenter() || !LM18CanShowNotificationCenter()) return;
+            LM18LockController *ctrl = [LM18LockController sharedController];
+            if (phase == 1) {
+                if ([ctrl.controlCenter isVisible]) return;
+                [[LM18FloatingBannerController sharedBanner] dismissAnimated:NO];
+                [ctrl closeNotificationCenterAnimated:NO];
+                [ctrl.controlCenter prepareReveal];
+                [ctrl.controlCenter trackRevealAtDistance:MAX(1.0f, dist)];
+            } else if (phase == 2) {
+                [ctrl.controlCenter trackRevealAtDistance:MAX(0.0f, dist)];
+            } else if (phase == 3) {
+                [ctrl.controlCenter finishRevealAtDistance:MAX(0.0f, dist) velocity:vel];
+            } else if (phase == 4) {
+                [ctrl.controlCenter cancelReveal];
+            }
+        });
+    }
+
     [UIDevice currentDevice].batteryMonitoringEnabled = YES;
     @try {
         [[MPMusicPlayerController iPodMusicPlayer] beginGeneratingPlaybackNotifications];

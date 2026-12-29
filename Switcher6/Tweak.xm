@@ -4,6 +4,7 @@
 #import <objc/runtime.h>
 #import <dlfcn.h>
 #import <signal.h>
+#import <notify.h>
 
 // ============================================================================
 // Switcher6 v1.3.7 — 60 FPS Fluid iPhone X Gestures + Sharp Retina Card Switcher
@@ -3405,12 +3406,40 @@ static CGPoint S6PhysicalScreenPointForTouch(UITouch *t) {
 
 %end
 
-// Ultra-lightweight bottom-edge swipe-up detector inside foreground apps when Home Bar / Switcher is disabled,
-// allowing iPhone Home-button style Control Center (swipe up from bottom edge anywhere!).
+// Real-time 1:1 bottom-edge swipe-up tracker inside foreground apps when Home Bar is disabled,
+// streaming finger distance & velocity via Darwin 64-bit notify state (<0.05ms, zero disk I/O)
+// so Control Center tracks the user's finger up & down seamlessly inside every app!
+static const char kS6BottomCCGestureName[] = "com.lockmusic18.bottomCCGesture";
+
+static void S6PostBottomCCGestureState(uint8_t phase, CGFloat distPt, CGFloat velPtPerSec) {
+    static int token = -1;
+    static uint32_t seq = 0;
+    if (token < 0) {
+        if (notify_register_check(kS6BottomCCGestureName, &token) != NOTIFY_STATUS_OK) return;
+    }
+    int32_t dHalf = (int32_t)lroundf((float)(distPt * 2.0f));
+    if (dHalf < -30000) dHalf = -30000;
+    if (dHalf > 30000) dHalf = 30000;
+    int32_t vClamped = (int32_t)lroundf((float)velPtPerSec);
+    if (vClamped < -30000) vClamped = -30000;
+    if (vClamped > 30000) vClamped = 30000;
+    seq = (seq + 1) & 0x0FFFFFFFu;
+    uint64_t state = (((uint64_t)(phase & 0xFu)) << 60)
+                   | (((uint64_t)((uint16_t)(int16_t)dHalf)) << 44)
+                   | (((uint64_t)((uint16_t)(int16_t)vClamped)) << 28)
+                   | (uint64_t)seq;
+    notify_set_state(token, state);
+    notify_post(kS6BottomCCGestureName);
+}
+
 @interface S6BottomCCAppDetector : NSObject
 @property (nonatomic, assign) BOOL tracking;
-@property (nonatomic, assign) BOOL fired;
+@property (nonatomic, assign) BOOL committed;
 @property (nonatomic, assign) CGPoint startVis;
+@property (nonatomic, assign) CGPoint lastVis;
+@property (nonatomic, assign) NSTimeInterval lastTime;
+@property (nonatomic, assign) CFTimeInterval lastPostTime;
+@property (nonatomic, assign) CGFloat velY;
 @property (nonatomic, assign) UIInterfaceOrientation startOri;
 @property (nonatomic, assign) CGSize startVisSize;
 + (S6BottomCCAppDetector *)shared;
@@ -3429,8 +3458,9 @@ static CGPoint S6PhysicalScreenPointForTouch(UITouch *t) {
     if (!event || event.type != UIEventTypeTouches) return NO;
     NSSet *touches = [event allTouches];
     if (touches.count != 1) {
+        if (self.committed) S6PostBottomCCGestureState(4, 0.0f, 0.0f);
         self.tracking = NO;
-        self.fired = NO;
+        self.committed = NO;
         return NO;
     }
     UITouch *t = [touches anyObject];
@@ -3438,15 +3468,19 @@ static CGPoint S6PhysicalScreenPointForTouch(UITouch *t) {
 
     if (t.phase == UITouchPhaseBegan) {
         self.tracking = NO;
-        self.fired = NO;
+        self.committed = NO;
+        self.velY = 0.0f;
         UIInterfaceOrientation ori = [[UIApplication sharedApplication] statusBarOrientation];
         CGPoint phys = S6PhysicalScreenPointForTouch(t);
         CGSize sb = [UIScreen mainScreen].bounds.size;
         CGSize visSize = CGSizeZero;
         CGPoint vis = S6VisualPointFromPortraitPoint(phys, sb, ori, &visSize);
-        if (vis.y >= visSize.height - 20.0f) {
+        if (vis.y >= visSize.height - 22.0f) {
             self.tracking = YES;
             self.startVis = vis;
+            self.lastVis = vis;
+            self.lastTime = t.timestamp;
+            self.lastPostTime = 0.0;
             self.startOri = ori;
             self.startVisSize = visSize;
         }
@@ -3455,33 +3489,65 @@ static CGPoint S6PhysicalScreenPointForTouch(UITouch *t) {
 
     if (!self.tracking) return NO;
 
+    CGPoint phys = S6PhysicalScreenPointForTouch(t);
+    CGSize sb = [UIScreen mainScreen].bounds.size;
+    CGSize visSize = CGSizeZero;
+    CGPoint vis = S6VisualPointFromPortraitPoint(phys, sb, self.startOri, &visSize);
+    CGFloat dy = self.startVis.y - vis.y;
+    CGFloat dx = fabsf((float)(vis.x - self.startVis.x));
+    NSTimeInterval dt = t.timestamp - self.lastTime;
+    if (dt > 0.002 && dt < 0.25) {
+        CGFloat instVel = (self.lastVis.y - vis.y) / (CGFloat)dt;
+        self.velY = self.velY * 0.45f + instVel * 0.55f;
+    }
+    self.lastVis = vis;
+    self.lastTime = t.timestamp;
+
     if (t.phase == UITouchPhaseMoved) {
-        if (self.fired) return YES;
-        CGPoint phys = S6PhysicalScreenPointForTouch(t);
-        CGSize sb = [UIScreen mainScreen].bounds.size;
-        CGSize visSize = CGSizeZero;
-        CGPoint vis = S6VisualPointFromPortraitPoint(phys, sb, self.startOri, &visSize);
-        CGFloat dy = self.startVis.y - vis.y;
-        CGFloat dx = fabsf((float)(vis.x - self.startVis.x));
-        if (dx > 28.0f && dx > dy * 1.2f) {
-            self.tracking = NO;
+        if (!self.committed) {
+            if (dx > 24.0f && dx > dy * 1.15f) {
+                self.tracking = NO;
+                return NO;
+            }
+            if (dy >= 10.0f && dy > dx * 1.20f) {
+                self.committed = YES;
+                S6PostBottomCCGestureState(1, MAX(0.0f, dy), self.velY);
+                self.lastPostTime = CACurrentMediaTime();
+                return YES;
+            }
             return NO;
         }
-        if (dy >= 22.0f && dy > dx * 1.25f) {
-            self.fired = YES;
-            S6PostDarwin(kS6NotifyBottomCCOpen);
+        CFTimeInterval now = CACurrentMediaTime();
+        if (now - self.lastPostTime >= 0.012) {
+            self.lastPostTime = now;
+            S6PostBottomCCGestureState(2, MAX(0.0f, dy), self.velY);
+        }
+        return YES;
+    }
+
+    if (t.phase == UITouchPhaseEnded) {
+        BOOL wasCommitted = self.committed;
+        CGFloat endVel = self.velY;
+        self.tracking = NO;
+        self.committed = NO;
+        if (wasCommitted) {
+            S6PostBottomCCGestureState(3, MAX(0.0f, dy), endVel);
             return YES;
         }
         return NO;
     }
 
-    if (t.phase == UITouchPhaseEnded || t.phase == UITouchPhaseCancelled) {
-        BOOL wasFired = self.fired;
+    if (t.phase == UITouchPhaseCancelled) {
+        BOOL wasCommitted = self.committed;
         self.tracking = NO;
-        self.fired = NO;
-        return wasFired;
+        self.committed = NO;
+        if (wasCommitted) {
+            S6PostBottomCCGestureState(4, 0.0f, 0.0f);
+            return YES;
+        }
+        return NO;
     }
-    return NO;
+    return self.committed;
 }
 
 @end
