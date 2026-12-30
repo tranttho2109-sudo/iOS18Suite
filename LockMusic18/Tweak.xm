@@ -3545,6 +3545,7 @@ typedef NS_ENUM(NSUInteger, LM18NotificationSwipeRoute) {
     LM18NotificationSwipeStock,
     LM18NotificationSwipeReveal,
     LM18NotificationSwipeControlCenter,
+    LM18NotificationSwipeControlCenterDismiss,
     LM18NotificationSwipeIgnore
 };
 
@@ -7957,6 +7958,8 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
         }
     } else if (route == LM18NotificationSwipeControlCenter) {
         [[[LM18LockController sharedController] controlCenter] cancelReveal];
+    } else if (route == LM18NotificationSwipeControlCenterDismiss) {
+        [[[LM18LockController sharedController] controlCenter] cancelExternalDismiss];
     }
     return route != LM18NotificationSwipeStock;
 }
@@ -7995,7 +7998,17 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
     }
 
     BOOL controlsVisible = [controller.controlCenter isVisible];
-    if ((wantsControls && controlsVisible) || (!wantsControls && controller.notificationCenterWindow)) {
+    if (controlsVisible) {
+        if (LM18UseBottomEdgeControlCenter()) {
+            gLM18NotificationSwipeRoute = LM18NotificationSwipeControlCenterDismiss;
+            gLM18NotificationCenterStartY = location.y;
+            [controller.controlCenter beginExternalDismiss];
+        } else {
+            gLM18NotificationSwipeRoute = LM18NotificationSwipeIgnore;
+        }
+        return;
+    }
+    if (!wantsControls && controller.notificationCenterWindow) {
         gLM18NotificationSwipeRoute = LM18NotificationSwipeIgnore;
         return;
     }
@@ -8035,6 +8048,9 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
     } else if (gLM18NotificationSwipeRoute == LM18NotificationSwipeControlCenter) {
         CGFloat distance = location.y - gLM18NotificationCenterStartY;
         [[[LM18LockController sharedController] controlCenter] trackRevealAtDistance:distance];
+    } else if (gLM18NotificationSwipeRoute == LM18NotificationSwipeControlCenterDismiss) {
+        CGFloat distance = location.y - gLM18NotificationCenterStartY;
+        [[[LM18LockController sharedController] controlCenter] trackExternalDismissAtDistance:distance];
     }
 }
 
@@ -8049,6 +8065,9 @@ static BOOL LM18CancelNotificationCenterSwipe(void) {
     } else if (route == LM18NotificationSwipeControlCenter) {
         CGFloat distance = location.y - gLM18NotificationCenterStartY;
         [[[LM18LockController sharedController] controlCenter] finishRevealAtDistance:distance velocity:velocity.y];
+    } else if (route == LM18NotificationSwipeControlCenterDismiss) {
+        CGFloat distance = location.y - gLM18NotificationCenterStartY;
+        [[[LM18LockController sharedController] controlCenter] finishExternalDismissAtDistance:distance velocity:velocity.y];
     }
 }
 

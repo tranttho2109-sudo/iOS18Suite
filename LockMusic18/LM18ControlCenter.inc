@@ -690,6 +690,10 @@ static UIImage *LM18DrawControlIcon(LM18ControlIcon icon, CGFloat size, UIColor 
 - (void)trackRevealAtDistance:(CGFloat)distance;
 - (void)finishRevealAtDistance:(CGFloat)distance velocity:(CGFloat)velocity;
 - (void)cancelReveal;
+- (void)beginExternalDismiss;
+- (void)trackExternalDismissAtDistance:(CGFloat)distance;
+- (void)finishExternalDismissAtDistance:(CGFloat)distance velocity:(CGFloat)velocity;
+- (void)cancelExternalDismiss;
 - (void)openAnimated;
 - (void)closeAnimated:(BOOL)animated;
 - (void)refreshControls;
@@ -2068,7 +2072,8 @@ static UIImage *LM18DrawChevronDownIcon(void) {
 
 - (void)closeAnimated:(BOOL)animated {
     if (![self isVisible]) return;
-    if (gLM18NotificationSwipeRoute == LM18NotificationSwipeControlCenter) {
+    if (gLM18NotificationSwipeRoute == LM18NotificationSwipeControlCenter
+        || gLM18NotificationSwipeRoute == LM18NotificationSwipeControlCenterDismiss) {
         gLM18NotificationSwipeRoute = LM18NotificationSwipeIgnore;
     }
     if (animated) {
@@ -2175,6 +2180,45 @@ static UIImage *LM18DrawChevronDownIcon(void) {
         BOOL close = LM18ShouldFinishNotificationCenterSwipe(closeDist, closeVel, height);
         [self settleOpen:!close velocity:velocity];
     } else if (pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) {
+        [self settleOpen:YES velocity:0.0f];
+    }
+}
+
+- (void)beginExternalDismiss {
+    if (self.presentation != LM18ControlCenterOpen || !self.bottomEdgeMode) return;
+    self.presentation = LM18ControlCenterDraggingClose;
+    self.lastTrackTime = CACurrentMediaTime();
+    [self setControlsRasterized:YES];
+}
+
+- (void)trackExternalDismissAtDistance:(CGFloat)distance {
+    if (self.presentation != LM18ControlCenterDraggingClose || !self.bottomEdgeMode) return;
+    UIView *coordView = self.rotContainer ? self.rotContainer : self.window;
+    CGFloat height = coordView ? coordView.bounds.size.height : [UIScreen mainScreen].bounds.size.height;
+    if (distance < 0.0f) {
+        _progress = 1.0f;
+        self.backdropImage.alpha = 1.0f;
+        self.controls.alpha = 1.0f;
+        self.controls.transform = CGAffineTransformMakeTranslation(0.0f, distance * 0.16f);
+    } else {
+        CGFloat clamped = MAX(0.0f, MIN(1.0f, 1.0f - distance / MAX(1.0f, height)));
+        _progress = clamped;
+        self.backdropImage.alpha = MIN(1.0f, clamped * 4.0f);
+        self.controls.alpha = 1.0f;
+        self.controls.transform = CGAffineTransformMakeTranslation(0.0f, (1.0f - clamped) * height);
+    }
+}
+
+- (void)finishExternalDismissAtDistance:(CGFloat)distance velocity:(CGFloat)velocity {
+    if (self.presentation != LM18ControlCenterDraggingClose || !self.bottomEdgeMode) return;
+    UIView *coordView = self.rotContainer ? self.rotContainer : self.window;
+    CGFloat height = coordView ? coordView.bounds.size.height : [UIScreen mainScreen].bounds.size.height;
+    BOOL close = LM18ShouldFinishNotificationCenterSwipe(distance, velocity, height);
+    [self settleOpen:!close velocity:velocity];
+}
+
+- (void)cancelExternalDismiss {
+    if (self.presentation == LM18ControlCenterDraggingClose) {
         [self settleOpen:YES velocity:0.0f];
     }
 }
