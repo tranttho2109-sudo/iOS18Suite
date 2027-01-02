@@ -1664,6 +1664,10 @@ static UIImage *LM18PlaceholderArtworkImage(void) {
 @interface LM18PillSlider : UIControl
 @property (nonatomic, assign) float value;
 @property (nonatomic, assign) BOOL isDragging;
+@property (nonatomic, assign) BOOL dragOnly;
+@property (nonatomic, assign) BOOL didDrag;
+@property (nonatomic, assign) CGFloat dragStartX;
+@property (nonatomic, assign) float dragStartValue;
 @property (nonatomic, strong) UIView *trackView;
 @property (nonatomic, strong) UIView *fillView;
 - (void)setValue:(float)value animated:(BOOL)animated;
@@ -1735,6 +1739,12 @@ static UIImage *LM18PlaceholderArtworkImage(void) {
 
 - (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     LM18RestartLockScreenDimTimer();
+    self.didDrag = NO;
+    if (self.dragOnly) {
+        self.dragStartX = touch ? [touch locationInView:self].x : 0.0f;
+        self.dragStartValue = _value;
+        return YES;
+    }
     self.isDragging = YES;
     [UIView animateWithDuration:0.14 animations:^{
         [self updateBarGeometry];
@@ -1744,12 +1754,43 @@ static UIImage *LM18PlaceholderArtworkImage(void) {
 }
 
 - (BOOL)continueTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    if (self.dragOnly) {
+        if (!touch) return YES;
+        CGFloat curX = [touch locationInView:self].x;
+        CGFloat dx = curX - self.dragStartX;
+        if (!self.didDrag) {
+            if (fabsf((float)dx) < 4.0f) return YES;
+            self.didDrag = YES;
+            self.isDragging = YES;
+            [UIView animateWithDuration:0.14 animations:^{
+                [self updateBarGeometry];
+            }];
+        }
+        CGFloat w = MAX(1.0f, self.bounds.size.width);
+        _value = MAX(0.0f, MIN(1.0f, self.dragStartValue + (float)(dx / w)));
+        [self updateBarGeometry];
+        [self sendActionsForControlEvents:UIControlEventValueChanged];
+        return YES;
+    }
     [self updateValueFromTouch:touch];
     return YES;
 }
 
 - (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     LM18RestartLockScreenDimTimer();
+    if (self.dragOnly) {
+        if (self.didDrag && touch) {
+            CGFloat w = MAX(1.0f, self.bounds.size.width);
+            CGFloat dx = [touch locationInView:self].x - self.dragStartX;
+            _value = MAX(0.0f, MIN(1.0f, self.dragStartValue + (float)(dx / w)));
+            [self updateBarGeometry];
+        }
+        self.isDragging = NO;
+        [UIView animateWithDuration:0.18 animations:^{
+            [self updateBarGeometry];
+        }];
+        return;
+    }
     if (touch) [self updateValueFromTouch:touch];
     self.isDragging = NO;
     [UIView animateWithDuration:0.18 animations:^{
@@ -1759,6 +1800,11 @@ static UIImage *LM18PlaceholderArtworkImage(void) {
 }
 
 - (void)cancelTrackingWithEvent:(UIEvent *)event {
+    if (self.dragOnly && self.didDrag) {
+        _value = self.dragStartValue;
+        [self sendActionsForControlEvents:UIControlEventValueChanged];
+    }
+    self.didDrag = NO;
     self.isDragging = NO;
     [UIView animateWithDuration:0.18 animations:^{
         [self updateBarGeometry];
@@ -2725,6 +2771,7 @@ static void LM18Weather18UpdatedCallback(CFNotificationCenterRef center, void *o
         [self.glassView addSubview:self.remainingLabel];
 
         self.scrubber = [[LM18PillSlider alloc] initWithFrame:CGRectZero];
+        self.scrubber.dragOnly = YES;
         [self.scrubber addTarget:self action:@selector(onScrubberChanged:) forControlEvents:UIControlEventValueChanged];
         [self.scrubber addTarget:self action:@selector(onScrubberReleased:) forControlEvents:(UIControlEventTouchUpInside | UIControlEventTouchUpOutside)];
         [self.glassView addSubview:self.scrubber];
@@ -2956,6 +3003,7 @@ static void LM18Weather18UpdatedCallback(CFNotificationCenterRef center, void *o
 }
 
 - (void)onScrubberReleased:(LM18PillSlider *)slider {
+    if (slider.dragOnly && !slider.didDrag) return;
     self.seekGraceUntil = CFAbsoluteTimeGetCurrent() + 0.55;
     if (self.delegate) [self.delegate card:self didSeekToFraction:slider.value];
 }
